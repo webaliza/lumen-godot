@@ -1,11 +1,11 @@
 // Comparador paso a paso entre el núcleo web de LUMEN (A) y el núcleo portado a Godot (B).
-// Uso: node tools/comparar-godot.cjs [--semillas N] [--hasta-no-portada]
+// Uso: node tools/comparar-godot.cjs [--semillas N] [--hasta-no-portada] [--espera S]
 // A es referencia/lumen-core-web-final.cjs (el núcleo web compilado, que no se toca). B es un proceso de Godot sin
 // ventana, el «servidor del núcleo» (pruebas/servidor_nucleo.gd): por cada llamada que se hace en A, se le pide lo mismo
 // a B, que contesta con lo devuelto y con el estado de su partida en JSON; aquí se comparan.
 // La ruta de Godot sale de la variable LUMEN_GODOT (si no está, la de GODOT_POR_DEFECTO, más abajo).
 // Sale con 0 si los dos núcleos se comportan igual; con 1 (y un informe de la primera diferencia) si no; con 2 si los
-// argumentos no valen o no se puede arrancar Godot o cargar el núcleo web.
+// argumentos no valen, no se puede arrancar Godot o cargar el núcleo web, o el servidor deja de contestar.
 //
 // Es tools/comparar.cjs del repo web con B al otro lado de una tubería: el piloto del bloque A toma las mismas
 // decisiones (salen de un generador propio de este script, nunca del azar de los núcleos) y la primera diferencia se
@@ -19,6 +19,8 @@
 //
 // --hasta-no-portada: mientras el port no esté completo, una partida que pide una función que Lumen todavía no tiene
 // se deja ahí y cuenta como «cubierta hasta <esa función>», sin fallo. Sin la opción, eso es una diferencia.
+// --espera S: segundos que se espera cada respuesta del servidor (por defecto, 30). Si una no llega, se dice a qué orden
+// no ha contestado y se sale con 2.
 //
 // Lo que cambia respecto al original, por ser B otro lenguaje:
 //   · Devolver undefined y devolver null es lo mismo (GDScript solo tiene null).
@@ -26,7 +28,8 @@
 //     al revés: un error de Godot donde el núcleo web no falla es una diferencia. La partida se deja ahí.
 //   · El estado de B llega como texto JSON y se vuelve a escribir con JSON.stringify para compararlo: «3.0» y «3» son el
 //     mismo número. Ojo: al leerlo, JavaScript coloca las claves numéricas de un objeto de menor a mayor, así que el
-//     orden de esas claves (las de «decisiones» del barco) no lo ve este comparador: lo prueba pruebas/pruebas.gd.
+//     orden de esas claves (las de «decisiones» del barco) no se ve desde aquí. Lo mira el servidor antes de contestar:
+//     si el estado o lo devuelto no tienen las claves como un objeto de JavaScript, lo dice y aquí es una diferencia.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -39,12 +42,14 @@ const REFERENCIA = 'referencia/lumen-core-web-final.cjs';
 const FUERA_DE_LA_G0 = ['versionAnterior', 'migrarPartida', 'migrarHistorial'];   // no se portan
 
 const args = process.argv.slice(2);
-const iSem = args.indexOf('--semillas');
+const iSem = args.indexOf('--semillas'), iEsp = args.indexOf('--espera');
 const SEMILLAS = iSem >= 0 ? parseInt(args[iSem + 1], 10) : 200;
+const ESPERA = iEsp >= 0 ? parseFloat(args[iEsp + 1]) : 30;   // segundos que se espera cada respuesta del servidor
 const HASTA_NO_PORTADA = args.indexOf('--hasta-no-portada') >= 0;
-const sobran = args.filter((a, i) => a !== '--hasta-no-portada' && !(iSem >= 0 && (i === iSem || i === iSem + 1)));
-if (sobran.length || !(SEMILLAS > 0)) {
-  console.error('Uso: node tools/comparar-godot.cjs [--semillas N] [--hasta-no-portada]');
+const deOpcion = i => (iSem >= 0 && (i === iSem || i === iSem + 1)) || (iEsp >= 0 && (i === iEsp || i === iEsp + 1));
+const sobran = args.filter((a, i) => a !== '--hasta-no-portada' && !deOpcion(i));
+if (sobran.length || !(SEMILLAS > 0) || !(ESPERA > 0)) {
+  console.error('Uso: node tools/comparar-godot.cjs [--semillas N] [--hasta-no-portada] [--espera S]');
   process.exit(2);
 }
 const MAX_PASOS = 400;   // pasos del piloto por partida (un paso = una fase resuelta; un día entero cuenta como uno)
@@ -97,17 +102,15 @@ const bytes = Buffer.alloc(8);
 /**
  * Una orden para el servidor, en una línea. Los números que no son enteros corrientes van como {"f64": sus 8 bytes en
  * hexadecimal}: el lector de JSON de Godot no siempre devuelve el mismo número (ver pruebas/servidor_nucleo.gd).
- * Todo en ASCII, porque el servidor lee las líneas largas en trozos de 65.536 caracteres, y nunca con un largo múltiplo
- * de eso (no sabría si la línea ha terminado).
+ * Todo en ASCII (lo demás, como \uXXXX): el servidor lee la entrada a trozos y un carácter de varios bytes le podría
+ * llegar partido en dos.
  */
 function linea(orden) {
-  let t = JSON.stringify(orden, (k, v) => {
+  return JSON.stringify(orden, (k, v) => {
     if (typeof v !== 'number' || Number.isSafeInteger(v)) return v;
     bytes.writeDoubleLE(v);
     return { f64: bytes.toString('hex') };
-  }).replace(/[\u0080-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
-  if (t.length % 65536 === 0) t += ' ';
-  return t + '\n';
+  }).replace(/[\u0080-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')) + '\n';
 }
 
 let servidor = null;
@@ -137,16 +140,36 @@ function arrancarServidor() {
   });
   return {
     pedir(orden) {
-      return new Promise(resolver => { espera = resolver; hijo.stdin.write(linea(orden)); });
+      return new Promise(resolver => {
+        // Si la respuesta no llega (un bucle sin fin en el núcleo portado, un servidor colgado), se dice con qué orden y se deja
+        const reloj = setTimeout(() => {
+          cerrado = true;
+          console.error(`\nEl servidor de Godot no ha contestado en ${ESPERA} s a la orden ${resumen(orden)}` + (donde.bloque ? ` (bloque ${donde.bloque}` + (donde.semilla !== null ? `, semilla ${donde.semilla}` : '') + (donde.paso !== null ? `, paso ${donde.paso}, día ${donde.dia}` : '') + ')' : '') + '. Se deja aquí.');
+          hijo.kill();
+          process.exit(2);
+        }, ESPERA * 1000);
+        espera = respuesta => { clearTimeout(reloj); resolver(respuesta); };
+        hijo.stdin.write(linea(orden));
+      });
     },
     cerrar() { cerrado = true; hijo.stdin.end(); }
   };
 }
-/** Pide algo al servidor. Una orden que el servidor no entiende es un fallo de este script, no una diferencia. */
+/** Una orden, en corto, para los mensajes. */
+const resumen = orden => { const t = JSON.stringify(orden); return t.length > 200 ? t.slice(0, 200) + '…' : t; };
+/**
+ * Pide algo al servidor. Una orden que el servidor no entiende (o con la que se rompe él) es un fallo de este script, no
+ * una diferencia. Lo que sí es una diferencia: que lo que iba a contestar no tenga las claves como un objeto de JavaScript.
+ */
 async function godot(orden) {
   const r = await servidor.pedir(orden);
+  if (r.motivo && /^orden de claves JS /.test(r.motivo)) {
+    cabeceraDeFallo(resumen(orden));
+    console.log(`  en Godot, ${r.motivo}: un objeto de JavaScript tiene primero las claves que son enteros, de menor a mayor (Js.poner_clave_numerica), y todas son texto.`);
+    salir(1);
+  }
   if (r.motivo) {
-    console.error(`\nEl servidor de Godot no entiende ${JSON.stringify(orden).slice(0, 200)}: ${r.motivo}`);
+    console.error(`\nEl servidor de Godot no puede con la orden ${resumen(orden)}: ${r.motivo}`);
     salir(2);
   }
   return r;

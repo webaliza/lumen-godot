@@ -1,12 +1,14 @@
 extends SceneTree
 ## Pruebas propias de la G0: los helpers de Js (scripts/core/js.gd) y el azar (scripts/core/azar.gd), contra lo que da
-## JavaScript en las mismas operaciones (pruebas/esperados-js.json, que escribe «node tools/esperados-js.cjs»).
+## JavaScript en las mismas operaciones (pruebas/esperados-js.json, que escribe «node tools/esperados-js.cjs»), y la
+## comprobación del orden de las claves que hace el servidor del núcleo (pruebas/servidor_nucleo.gd).
 ## Uso: godot --headless --path . --script res://pruebas/pruebas.gd
 ## Escribe «OK» y sale con 0 si todo coincide; si no, dice qué falla y sale con 1.
 
 const RUTA := "res://pruebas/esperados-js.json"
 const DOS_32 := 4294967296.0
 const DETALLES_POR_GRUPO := 5   # fallos que se escriben de cada grupo (el resto solo se cuenta)
+const Servidor := preload("res://pruebas/servidor_nucleo.gd")   # solo por su función «static» claves_mal: no se arranca
 
 var _total := 0
 var _fallos := 0
@@ -36,6 +38,7 @@ func _init() -> void:
 	_mulberry32(esperados.mulberry32)
 	_rng_inyectado(esperados.mulberry32["46"])
 	_tiradas(esperados.azar)
+	_claves_de_javascript()
 	_cerrar_grupo()
 	if _fallos:
 		print("FALLAN %d de %d comprobaciones" % [_fallos, _total])
@@ -254,3 +257,33 @@ func _tiradas(azar: Dictionary) -> void:
 	_igual("clamp(2, 0, 3)", Azar.clamp(2, 0, 3), 2)
 	_igual("clamp(0.5, 0, 1)", Azar.clamp(0.5, 0, 1), 0.5)
 	_igual("clamp(1.5, 0, 1)", Azar.clamp(1.5, 0, 1), 1)
+
+
+# ------------------------ el servidor del núcleo ------------------------
+
+## Servidor.claves_mal: null si las claves de todos los diccionarios están como las de un objeto de JavaScript; si no,
+## la ruta del primero que falla. (Que el servidor lo diga al contestar lo prueba tools/probar-servidor.cjs.)
+func _claves_de_javascript() -> void:
+	_empezar("servidor: claves_mal")
+	_igual("un diccionario vacío", Servidor.claves_mal({}), null)
+	_igual("lo que no es un diccionario", Servidor.claves_mal([1, "a", null, 2.5]), null)
+	_igual("solo claves de texto", Servidor.claves_mal({"dia": 1, "fase": "dia", "hoy": {"lluvia": false}, "lista": [{"a": 1}]}), null)
+	_igual("índices de menor a mayor y antes que el texto", Servidor.claves_mal({"3": "a", "7": "b", "10": "c", "nombre": "x"}), null)
+	_igual("lo que hace Js.poner_clave_numerica", Servidor.claves_mal(_con_claves_numericas([10, 3, 7, 0])), null)
+	_igual("claves con cifras que no son índices, en cualquier orden", Servidor.claves_mal({"a": 1, "07": 2, "-1": 3, "1.5": 4, "4294967295": 5, "": 6, "1e3": 7, "99999999999999999999": 8}), null)
+	_igual("índices de mayor a menor", Servidor.claves_mal({"7": "b", "3": "a"}), "")
+	_igual("un índice detrás de una clave de texto", Servidor.claves_mal({"nombre": "x", "0": "a"}), "")
+	_igual("el mayor índice (2^32 - 2) detrás de una clave de texto", Servidor.claves_mal({"nombre": "x", "4294967294": "a"}), "")
+	_igual("una clave que es un número entero", Servidor.claves_mal({3: "a"}), "")
+	_igual("una clave que es un número con decimales", Servidor.claves_mal({"a": 1, 2.5: "a"}), "")
+	_igual("una clave que es un StringName", Servidor.claves_mal({&"a": 1}), "")
+	_igual("la ruta, por diccionarios", Servidor.claves_mal({"dia": 1, "barco": {"decisiones": {"7": true, "3": false}}}), ".barco.decisiones")
+	_igual("la ruta, por listas", Servidor.claves_mal({"refugiados": [{"id": 1}, {"id": 2, "notas": [[], [{"x": 1, 5: 2}]]}]}), ".refugiados[1].notas[1][0]")
+	_igual("el primero que falla, en el orden de las claves", Servidor.claves_mal({"a": {"2": 0, "1": 0}, "b": {1: 0}}), ".a")
+
+
+func _con_claves_numericas(ids: Array) -> Dictionary:
+	var d := {"nombre": "x"}
+	for id: int in ids:
+		Js.poner_clave_numerica(d, id, true)
+	return d

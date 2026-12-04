@@ -15,10 +15,11 @@ interfaz: solo el núcleo y sus pruebas.
 | `scripts/core/azar.gd` | `Azar`: el generador de la partida y sus tiradas (`azar.ts`) |
 | `scripts/core/lumen.gd` | `Lumen`: la fachada, con los mismos nombres que exporta `src/core/index.ts`; `Lumen.portadas()` dice cuáles están ya |
 | `referencia/lumen-core-web-final.cjs` | El núcleo web compilado (repo web, etiqueta `web-final`). Es la referencia: **no se toca nunca** |
-| `pruebas/pruebas.gd` | Pruebas propias: `Js` y `Azar` contra lo que da Node |
+| `pruebas/pruebas.gd` | Pruebas propias: `Js` y `Azar` contra lo que da Node, y la comprobación de claves del servidor |
 | `pruebas/servidor_nucleo.gd` | El «servidor del núcleo»: Godot sin ventana que ejecuta lo que le pide el comparador |
 | `tools/esperados-js.cjs` | Escribe `pruebas/esperados-js.json`: los valores de JavaScript para las pruebas |
 | `tools/comparar-godot.cjs` | El comparador: núcleo web (A) frente al de Godot (B), llamada a llamada |
+| `tools/probar-servidor.cjs` | Prueba el servidor del núcleo por su tubería: cómo lee las líneas y qué contesta cuando algo va mal |
 | `docs/fallos-heredados.md` | Fallos del original que se conservan a propósito |
 
 ## Qué hace falta
@@ -43,19 +44,34 @@ godot --headless --path . --script res://pruebas/pruebas.gd
    `Identifier "Js" not declared in the current scope`.
 3. `pruebas.gd` escribe `OK (… comprobaciones)` y sale con 0; si algo no coincide, dice qué y sale con 1.
 
+El servidor del núcleo tiene su propia prueba (hace falta haber pasado antes el `--import`):
+
+```
+node tools/probar-servidor.cjs
+```
+
+Le escribe por la tubería varias órdenes de golpe, órdenes partidas en pedazos, líneas largas, órdenes mal hechas y estados
+con las claves desordenadas, y mira lo que contesta. Escribe `OK (… comprobaciones)` y sale con 0, o dice qué falla y sale con 1.
+
 ## Cómo se ejecuta el comparador
 
 ```
-node tools/comparar-godot.cjs [--semillas N] [--hasta-no-portada]
+node tools/comparar-godot.cjs [--semillas N] [--hasta-no-portada] [--espera S]
 ```
 
 Juega partidas al azar con el núcleo web y, por cada llamada, le pide lo mismo al servidor del núcleo de Godot; compara lo
 devuelto y el estado entero de la partida. Sale con 0 si todo es idéntico, con 1 (y la primera diferencia) si no, y con 2 si
-no puede arrancar. Rehace él solo la caché de clases de Godot si hace falta.
+no puede arrancar o el servidor deja de contestar. Rehace él solo la caché de clases de Godot si hace falta.
 
 - `--semillas N`: cuántas partidas (por defecto, 200).
 - `--hasta-no-portada`: mientras el port no esté completo, una partida que pide una función que `Lumen` todavía no tiene se
   deja ahí y cuenta como «cubierta hasta <esa función>», sin fallo. Sin la opción, eso es una diferencia.
+- `--espera S`: segundos que se espera cada respuesta del servidor (por defecto, 30). Si una no llega (un bucle sin fin en
+  el núcleo portado, por ejemplo), dice a qué orden no ha contestado y sale con 2.
+
+Además de comparar, hay una cosa que el comparador no puede ver y mira el servidor antes de contestar: que los diccionarios
+del estado tengan las claves como un objeto de JavaScript (todas de texto y, si alguna es un número entero, esas primero y de
+menor a mayor). Si no, el servidor lo dice y el comparador lo da como diferencia.
 
 Mientras dure la G0, lo normal es:
 
@@ -72,7 +88,7 @@ node tools/comparar-godot.cjs --hasta-no-portada
   dos enteros, ningún `round()`, ningún `sort_custom`, ningún `str()` de un número que vaya a un texto del juego.
 - `scripts/core/` no sabe nada de escenas ni de nodos: solo funciones `static`.
 
-## Dos cosas de Godot que conviene saber
+## Tres cosas de Godot que conviene saber
 
 - **El registro en archivo está apagado** en `project.godot` (`debug/file_logging`): el servidor del núcleo escribe en la
   salida estándar el estado entero de la partida en cada llamada, y Godot lo copiaría todo a `user://logs`. Cuando haya
@@ -80,3 +96,7 @@ node tools/comparar-godot.cjs --hasta-no-portada
 - **El lector de JSON de Godot no es exacto** con los números con decimales (se desvía en el último bit en uno de cada
   diez). Por eso los valores de prueba y lo que el comparador manda al servidor llevan esos números como sus 8 bytes en
   hexadecimal. De Godot hacia fuera no hay problema.
+- **Godot no deja leer la entrada estándar tal cual** (4.7.2, Windows): `OS.read_string_from_stdin` quita los saltos de
+  línea del final de cada lectura, y `OS.read_buffer_from_stdin` devuelve el búfer entero sin decir cuánto ha leído, con
+  restos de lecturas anteriores detrás. El servidor del núcleo se las arregla (lo explica la cabecera de
+  `pruebas/servidor_nucleo.gd`), pero pide las órdenes en ASCII: el comparador escribe lo demás como `\uXXXX`.

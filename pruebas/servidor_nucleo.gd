@@ -6,8 +6,18 @@ extends SceneTree
 ## estándar; no escribe nada más ahí (los avisos y errores de Godot van a la salida de error). Se queda con «la partida»
 ## (el estado que devuelve «nueva» o el que se le da con «fijar») y llama sobre ella a las funciones de Lumen.
 ## Termina cuando se cierra la entrada.
-## Las líneas, en ASCII (lo demás, como \uXXXX) y nunca con un largo múltiplo de 65.536 caracteres: las líneas largas se
-## leen en trozos de ese tamaño y un trozo lleno quiere decir «la línea sigue» (el comparador añade un espacio si hace falta).
+##
+## Cómo se leen las líneas. Lo que llega se va juntando y se parte por los saltos de línea: da igual en cuántos trozos
+## llegue (varias órdenes en una sola escritura, o una orden larga en varias). Godot no deja leer la entrada tal cual:
+## OS.read_string_from_stdin quita los saltos de línea del final de cada trozo, y OS.read_buffer_from_stdin (Godot 4.7.2,
+## Windows) devuelve el búfer entero sin decir cuánto ha leído, con restos de lecturas anteriores detrás. Por eso:
+##   · Un trozo que acaba sin salto de línea a la vista puede ser una línea entera o el principio de una. Si se lee como
+##     un objeto JSON, es una orden entera (el principio de un objeto JSON nunca es un objeto JSON). Si no, y empieza
+##     por «{», es el principio de una orden y se espera al trozo siguiente. Y si no empieza por «{», no va a ser una
+##     orden por mucho que se espere: se contesta ya que no se entiende.
+##   · Un trozo vacío puede ser un salto de línea suelto o el final de la entrada: la entrada se da por cerrada cuando
+##     llegan VACIAS_PARA_CERRAR seguidos (con la entrada cerrada, Godot los devuelve sin esperar).
+##   · Las líneas van en ASCII (lo demás, como \uXXXX): un carácter de varios bytes podría llegar partido en dos trozos.
 ##
 ##   {"op":"exportaciones"}                        → {"nombres": {nombre: "function" | "object"}, "datos": {nombre: valor}}
 ##   {"op":"mulberry32","semilla":n,"cuantos":k}   → {"valores": [k tiradas]}
@@ -17,8 +27,14 @@ extends SceneTree
 ##   {"op":"llamar","fn":"morning","args":[…],"conEstado":true} → {"ret": …, "esEstado": bool, "estado": {…}}
 ##   {"op":"fijar","estado":{…}}                   → {"ok": true}   (sustituye la partida)
 ## Y además: {"noPortada": nombre} si Lumen todavía no tiene eso; {"error": true} si la función falla (Godot no tiene
-## excepciones: un error de script durante la llamada cuenta como la excepción de JavaScript); {"error": true,
-## "motivo": …} si la orden no se entiende.
+## excepciones: un error de script durante la llamada cuenta como la excepción de JavaScript); y {"error": true,
+## "motivo": …} si lo que falla no es el núcleo:
+##   · "la orden no es un objeto JSON", "orden desconocida: …", "no hay partida: …": la orden no se entiende.
+##   · "error interno del servidor": Godot ha dado un error mientras se atendía la orden, fuera de la llamada al núcleo
+##     (a la orden le falta un campo, el estado de «fijar» no se puede leer…).
+##   · "orden de claves JS en <ruta>": lo que se iba a contestar a «nueva» o a «llamar» no tiene las claves como las
+##     tendría un objeto de JavaScript (ver claves_mal). Quien lee el JSON con JavaScript no lo vería: al leerlo, las
+##     claves numéricas se le colocan solas.
 ##
 ## En «llamar»: con "conEstado": false la función no recibe la partida como primer argumento; un argumento {"ref": id}
 ## es el refugiado con ese id (en refugiados, llegadas o muelle de la partida), o null; los argumentos de más se
@@ -32,6 +48,8 @@ extends SceneTree
 ## espera el núcleo (ids, semillas, niveles de luz…).
 
 const LECTURA := 65536   # lo más que se lee de una vez; las líneas más largas llegan en varios trozos
+const VACIAS_PARA_CERRAR := 3   # lecturas vacías seguidas que quieren decir que la entrada se ha cerrado
+const INDICE_MAX := 4294967294   # el mayor «índice» de JavaScript (2^32 - 2)
 const ENTERO_SEGURO := 9007199254740992.0
 
 
@@ -48,28 +66,56 @@ var _fachada: Script = Lumen
 var _parametros := {}          # función de Lumen → cuántos parámetros admite
 var _partida: Variant = null   # el estado de la partida (Dictionary), o null si aún no hay
 var _oreja := Oreja.new()
+var _errores_vistos := 0       # errores de Godot que ya tienen dueño (los de una llamada al núcleo: son su {"error": true})
 
 
 func _init() -> void:
 	OS.add_logger(_oreja)
 	for m: Dictionary in _fachada.get_script_method_list():
 		_parametros[m.name] = m.args.size()
-	var pendiente := ""
-	while true:
+	var pendiente := ""   # el principio de una línea que todavía no ha llegado entera
+	var vacias := 0
+	while vacias < VACIAS_PARA_CERRAR:
 		var trozo := OS.read_string_from_stdin(LECTURA)
 		if trozo == "":
-			break   # se cerró la entrada
-		pendiente += trozo
-		if trozo.length() == LECTURA:
-			continue   # la línea sigue en el trozo siguiente
-		var lector := JSON.new()
-		if lector.parse(pendiente) == OK and lector.data is Dictionary:
-			print(Js.json(_atender(lector.data)))
-		else:
-			print(Js.json({"error": true, "motivo": "la orden no es un objeto JSON"}))
-		pendiente = ""
+			vacias += 1
+			continue
+		vacias = 0
+		var lineas := (pendiente + trozo).split("\n")
+		for i in lineas.size() - 1:
+			_linea(lineas[i], true)
+		# El último pedazo: una línea entera (su salto de línea se lo ha quedado Godot) o el principio de una orden
+		pendiente = "" if _linea(lineas[-1], false) else lineas[-1]
+	_linea(pendiente, true)   # lo que quedara sin atender al cerrarse la entrada
 	OS.remove_logger(_oreja)
 	quit(0)
+
+
+## Atiende una línea de la entrada: si no está en blanco, escribe la respuesta a su orden (o que no se entiende).
+## entera = false: no se sabe si la línea ha llegado entera (ver arriba «Cómo se leen las líneas»); si resulta ser el
+## principio de una orden, no se contesta nada y se devuelve false: hay que esperar al resto.
+func _linea(texto: String, entera: bool) -> bool:
+	texto = texto.strip_edges()
+	if texto == "":
+		return true
+	var lector := JSON.new()
+	if lector.parse(texto) == OK and lector.data is Dictionary:
+		print(Js.json(_responder(lector.data)))
+	elif not entera and texto.begins_with("{"):
+		return false
+	else:
+		print(Js.json({"error": true, "motivo": "la orden no es un objeto JSON"}))
+	return true
+
+
+## La respuesta a una orden. Un error de Godot que no venga de la llamada al núcleo (esos los recogen «nueva» y
+## «llamar», y son su {"error": true}) es un fallo de la orden o de este servidor, y se dice.
+func _responder(o: Dictionary) -> Dictionary:
+	_errores_vistos = _oreja.errores
+	var respuesta := _atender(o)
+	if _oreja.errores != _errores_vistos:
+		return {"error": true, "motivo": "error interno del servidor"}
+	return respuesta
 
 
 func _atender(o: Dictionary) -> Dictionary:
@@ -103,16 +149,20 @@ func _atender(o: Dictionary) -> Dictionary:
 		"nueva":
 			if not _portada("newGame"):
 				return {"noPortada": "newGame"}
-			var antes := _oreja.errores
-			var S: Variant = _fachada.callv("newGame", [int(o.semilla), o.modo])
-			if _oreja.errores != antes or not S is Dictionary:
+			var semilla := int(o.semilla)
+			var modo: Variant = o.modo
+			var S: Variant = _fachada.callv("newGame", [semilla, modo])
+			if _fallo_del_nucleo() or not S is Dictionary:
 				return {"error": true}
 			_partida = S
-			return {"estado": _partida}
+			return _con_las_claves_en_orden({"estado": _partida})
 		"llamar":
 			return _llamar(o)
 		"fijar":
-			_partida = _de_json(o.estado)
+			var estado: Variant = _de_json(o.estado)
+			if not estado is Dictionary:
+				return {"error": true, "motivo": "el estado de «fijar» no es un objeto"}
+			_partida = estado
 			return {"ok": true}
 	return {"error": true, "motivo": "orden desconocida: %s" % [o.get("op")]}
 
@@ -130,15 +180,76 @@ func _llamar(o: Dictionary) -> Dictionary:
 		args.append(_argumento(a))
 	if args.size() > _parametros[fn]:
 		args.resize(_parametros[fn])   # JavaScript ignora los argumentos que sobran
-	var antes := _oreja.errores
+	if _oreja.errores != _errores_vistos:
+		return {}   # la orden está mal (se dice en _responder): no se llama al núcleo
 	var ret: Variant = _fachada.callv(fn, args)
-	if _oreja.errores != antes:
+	if _fallo_del_nucleo():
 		return {"error": true}
 	var es_estado: bool = ret is Dictionary and _partida is Dictionary and is_same(ret, _partida)
 	var respuesta := {"ret": null if es_estado else ret, "esEstado": es_estado}
 	if not o.get("sinEstado", false):
 		respuesta["estado"] = _partida
+	return _con_las_claves_en_orden(respuesta)
+
+
+## ¿Ha dado Godot algún error desde la última vez que se miró? Se pregunta justo después de llamar al núcleo: esos
+## errores son «la excepción» de la función, no un fallo del servidor.
+func _fallo_del_nucleo() -> bool:
+	var fallo := _oreja.errores != _errores_vistos
+	_errores_vistos = _oreja.errores
+	return fallo
+
+
+## La respuesta, si sus diccionarios tienen las claves como un objeto de JavaScript; si no, el error que lo dice.
+func _con_las_claves_en_orden(respuesta: Dictionary) -> Dictionary:
+	for parte: String in ["ret", "estado"]:
+		var mal: Variant = claves_mal(respuesta.get(parte))
+		if mal != null:
+			return {"error": true, "motivo": "orden de claves JS en %s%s" % [parte, mal]}
 	return respuesta
+
+
+## Busca en v (y en todo lo que lleve dentro) un diccionario cuyas claves no estén como las de un objeto de JavaScript:
+## todas de texto y, si alguna es un «índice» (un entero de 0 a 2^32 - 2 escrito sin adornos: "0", "7", "12"; no "07" ni
+## "-1"), los índices primero y de menor a mayor. Un objeto de JavaScript las tiene siempre así, se pongan en el orden
+## que se pongan; un Dictionary de Godot, en el orden en que se pusieron (para eso está Js.poner_clave_numerica).
+## Devuelve null si todo está bien y, si no, la ruta del primer diccionario que falla, vista desde v ("" si es el propio v).
+## Es «static» para que pruebas/pruebas.gd la pueda probar sin arrancar el servidor.
+## Se llama con el estado entero en cada respuesta: por eso solo entra en lo que es diccionario o lista, y mira primero
+## lo que casi nunca pasa (que una clave empiece por una cifra).
+static func claves_mal(v: Variant) -> Variant:
+	var tipo := typeof(v)
+	if tipo == TYPE_DICTIONARY:
+		var ultimo := -1
+		var hay_texto := false
+		for k: Variant in v:
+			if typeof(k) != TYPE_STRING:
+				return ""
+			var c: String = k
+			# Solo puede ser un índice si empieza por una cifra («:» es el carácter que sigue al «9») y no tiene más
+			# de diez (con más, además, no cabría en un entero de Godot)
+			if c < ":" and c >= "0" and c.length() <= 10 and c.is_valid_int() and str(int(c)) == c and int(c) <= INDICE_MAX:
+				if hay_texto or int(c) < ultimo:
+					return ""
+				ultimo = int(c)
+			else:
+				hay_texto = true
+			var x: Variant = v[k]
+			var t := typeof(x)
+			if t == TYPE_DICTIONARY or t == TYPE_ARRAY:
+				var mal: Variant = claves_mal(x)
+				if mal != null:
+					return ".%s%s" % [k, mal]
+	elif tipo == TYPE_ARRAY:
+		var i := 0
+		for x: Variant in v:
+			var t := typeof(x)
+			if t == TYPE_DICTIONARY or t == TYPE_ARRAY:
+				var mal: Variant = claves_mal(x)
+				if mal != null:
+					return "[%d]%s" % [i, mal]
+			i += 1
+	return null
 
 
 func _portada(nombre: String) -> bool:
