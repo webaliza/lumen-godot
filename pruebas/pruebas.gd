@@ -2,8 +2,8 @@ extends SceneTree
 ## Pruebas propias de la G0: los helpers de Js (scripts/core/js.gd), el azar (scripts/core/azar.gd), los textos
 ## (scripts/core/textos.gd), el diario (scripts/core/diario.gd), los refugiados (scripts/core/refugiados.gd), la partida
 ## (scripts/core/partida.gd), el día (scripts/core/dia.gd), los eventos (scripts/core/eventos.gd), la noche
-## (scripts/core/noche.gd), el barco (scripts/core/barco.gd) y el reparto de tareas del autojugador (autoTareas, lo
-## único que hay todavía de scripts/core/auto.gd), contra lo que da JavaScript en las mismas operaciones
+## (scripts/core/noche.gd), el barco (scripts/core/barco.gd) y el autojugador (scripts/core/auto.gd: el reparto de
+## tareas y partidas enteras jugadas fase a fase con autoPaso), contra lo que da JavaScript en las mismas operaciones
 ## (pruebas/esperados-js.json, que escribe «node tools/esperados-js.cjs»), y la comprobación del orden de las claves que
 ## hace el servidor del núcleo (pruebas/servidor_nucleo.gd).
 ## Lo que el núcleo web exporta (CONFIG, el calendario y, tarea a tarea, las reglas) lo compara además, llamada a llamada,
@@ -28,7 +28,7 @@ const DE_NOCHE := ["estructuraMasDebil", "quienHace", "tareaImposible", "revisar
 	"calcularDefensa", "prevision", "colaDeTareas", "avisosDeTareas", "motivoAccion", "resolverTareas", "cenar", "anotarNoche", "night"]
 const DE_BARCO := ["llegaBarco", "probQuedarse", "enElMuelle", "plazasBarco", "pedirQuedarse", "embarcar", "comprar", "comprarDefensa", "zarpar", "siguienteBarco",
 	"vendraOtroBarco"]
-const DE_AUTO := ["autoTareas"]
+const DE_AUTO := ["autoTareas", "autoPaso"]
 
 var _total := 0
 var _fallos := 0

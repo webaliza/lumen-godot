@@ -27,7 +27,7 @@
 //               decir: { limite, pasos: [[día, texto, clase o null, ¿se pasa la clase?]…], registro, informe (los dos, como
 //               texto JSON), mudo: [lo mismo que un paso] } }
 //   eventos:    [[id, [sus claves, funciones incluidas]]…]   la lista EVENTS, en su orden
-// Y refugiados.ts, partida.ts, dia.ts, eventos.ts, noche.ts, barco.ts y autoTareas (de auto.ts), también del núcleo
+// Y refugiados.ts, partida.ts, dia.ts, eventos.ts, noche.ts, barco.ts y auto.ts (autoTareas y autoPaso), también del núcleo
 // compilado, para probar scripts/core/refugiados.gd, partida.gd, dia.gd, eventos.gd, noche.gd, barco.gd y auto.gd (el
 // comparador juega partidas enteras, pero no ve las funciones de dentro ni llega a todas las ramas):
 //   partida:    { nuevas: [[[semilla, modo o nada], el estado que da newGame, como texto JSON]…],
@@ -198,8 +198,8 @@ const DE_DENTRO = ['CONFIG', 'NOMBRES', 'NINO', 'EXPERIENCIAS', 'TAREAS', 'RECUR
   'prevision', 'colaDeTareas', 'avisosDeTareas', 'motivoAccion', 'resolverTareas', 'cenar', 'anotarNoche', 'night',
   // barco.ts
   'llegaBarco', 'probQuedarse', 'enElMuelle', 'plazasBarco', 'pedirQuedarse', 'embarcar', 'comprar', 'comprarDefensa', 'zarpar', 'siguienteBarco', 'vendraOtroBarco',
-  // auto.ts (de momento, solo lo que llama cada día el piloto del comparador)
-  'autoTareas'];
+  // auto.ts: lo que llama cada día el piloto del comparador y el paso del autojugador (lo demás lo ve el comparador)
+  'autoTareas', 'autoPaso', 'nombreEstrategia'];
 // Tres funciones de refugiados.ts y una de dia.ts (accionCurarGuardian) no están en el núcleo compilado (solo las usa la
 // interfaz web, y al compilar el núcleo se quedan fuera): van aquí, copiadas tal cual de src/core (sin los tipos), y se
 // ejecutan con las tablas y las funciones del propio núcleo.
@@ -1513,6 +1513,44 @@ const partida = { nuevas: [], sinNadie: [], escenarios: [] };
     if (faltan.length) throw new Error(`esperados-js: los escenarios de la noche y del barco no pasan por todo.\n  Frases que no salen (${faltan.length}):\n    ` + faltan.join('\n    '));
     partida.deLaNoche = { escenarios: escenarios.length, pasos: escenarios.reduce((n, e) => n + e.pasos.length, 0), frases: FRASES.length };
   }
+
+  /* ---------- auto.ts: el autojugador, paso a paso ----------
+     El comparador solo ve cómo acaban las partidas simuladas (simularPartida devuelve un resumen). Aquí se juegan unas
+     pocas con autoPaso, que es lo que simularPartida repite hasta el final, y se mira el estado entero después de cada
+     fase resuelta. En mudo, como juega simularPartida (y así el estado no carga con el diario).
+     Pocas y cortas, para no alargar pruebas.gd: las primeras semanas de quien sigue la demanda y apaga cuando no
+     aguanta, pidiendo a los adultos que se queden, en campaña; el principio (hasta pasado el primer barco) de una con
+     el ciclo y de otra con la luz fija, sin pedírselo, en el infinito; y una entera con la luz siempre apagada, que
+     acaba en despido a los tres días (con una última llamada, ya acabada, que no hace nada: devuelve false).
+     El autojugador encierra a quien tiene fiebre, así que en sus partidas nadie se transforma entre los demás y nunca
+     hay un mordido a la vista al que echar (en 2.800 partidas simuladas, ni uno): en las tres primeras se marca a
+     mano a alguien como mordido una mañana, para que pase por ahí. */
+  {
+    const primero = partida.escenarios.length, fases = {}, visto = { echados: 0, apagadasDeQuienApaga: 0, apagadasDelCiclo: 0, embarcados: 0, refuerzos: 0, guardias: 0, acabadas: 0 };
+    [['demandaApaga', true, 'campana', 110], ['ciclo', false, 'infinito', 48], [2, false, 'infinito', 48], [0, false, 'infinito', 100]].forEach(([estrategia, retener, modo, tope], i) => {
+      const E = escenario(`auto · el autojugador, paso a paso ${i + 1} (${N.nombreEstrategia(estrategia)}${retener ? ', pide que se queden' : ''})`, 1000 + i, modo), S = E.S;
+      E.poner(['mudo'], true);
+      for (let pasos = 0; pasos < tope && !S.fin; pasos++) {
+        fases[S.fase] = (fases[S.fase] || 0) + 1;
+        const enElBarco = S.fase === 'barco';
+        if (S.fase === 'dia' && S.dia === 3 + i && S.refugiados.length >= 2) { E.poner(['refugiados', S.refugiados.length - 1, 'mordido'], true); E.poner(['refugiados', S.refugiados.length - 1, 'confirmado'], 'mordedura'); }
+        if (E.llamar('autoPaso', estrategia, retener) !== true) throw new Error('esperados-js: autoPaso no resuelve la fase ' + S.fase);
+        if (enElBarco && S.guardia) visto.guardias++;
+      }
+      if (S.fin) { visto.acabadas++; if (E.llamar('autoPaso', estrategia, retener) !== false) throw new Error('esperados-js: autoPaso sigue con la partida acabada'); }
+      visto.echados += S.stats.echados; visto.embarcados += S.stats.adultosEmbarcados + S.stats.ninosEmbarcados; visto.refuerzos += S.refuerzos;
+      if (estrategia === 'ciclo') visto.apagadasDelCiclo += S.stats.nochesApagada;
+      if (estrategia === 'demandaApaga') visto.apagadasDeQuienApaga += S.stats.nochesApagada;
+      E.cerrar();
+    });
+    // Lo que tienen que haber pisado: todas las fases, un mordido echado, noches apagadas (por el ciclo y porque no se
+    // aguanta), gente embarcada, vallas reforzadas, un guardia a sueldo y una partida acabada
+    const faltan = ['inicio', 'noche', 'parte', 'llegadas', 'evento', 'barco', 'dia'].filter(f => !fases[f]).map(f => 'la fase ' + f).concat(Object.keys(visto).filter(k => !visto[k]));
+    if (faltan.length) throw new Error('esperados-js: las partidas del autojugador no pasan por todo: ' + faltan.join(', '));
+    const escenarios = partida.escenarios.slice(primero);
+    partida.delAuto = { escenarios: escenarios.length, pasos: escenarios.reduce((n, e) => n + e.pasos.length, 0),
+      resumen: `fases: ${Object.keys(fases).map(f => `${f} ${fases[f]}`).join(', ')} · ${Object.keys(visto).map(k => `${k} ${visto[k]}`).join(', ')}` };
+  }
 }
 
 const esperados = {
@@ -1539,3 +1577,4 @@ console.log(`pruebas/esperados-js.json: round ${esperados.round.length}, texto $
   `partida (${partida.nuevas.length + partida.sinNadie.length} partidas nuevas y ${partida.escenarios.length} escenarios con ${partida.escenarios.reduce((n, e) => n + e.pasos.length, 0)} pasos; del día, ${partida.delDia.escenarios} escenarios con ${partida.delDia.pasos} pasos y ${partida.delDia.frases} frases comprobadas; de la noche y del barco, ${partida.deLaNoche.escenarios} escenarios con ${partida.deLaNoche.pasos} pasos y ${partida.deLaNoche.frases} frases comprobadas), ` +
   `eventos ${esperados.eventos.length}`);
 console.log(`  en los días seguidos: ${partida.delDia.opciones}`);
+console.log(`  el autojugador, paso a paso: ${partida.delAuto.escenarios} partidas con ${partida.delAuto.pasos} pasos · ${partida.delAuto.resumen}`);

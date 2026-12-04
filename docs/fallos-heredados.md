@@ -46,6 +46,9 @@ Como no hay ninguna, el comparador no espera ningún `{"error": true}`: cualquie
 diferencia. (El mecanismo está puesto por si alguna vez hiciera falta: a una excepción de A le corresponde un
 `{"error": true}` de B, y al revés.)
 
+**Al cerrar la G0** (tarea 6, 2026-12-04), con el núcleo portado entero: `node tools/comparar-godot.cjs --semillas 200`
+pasa sus cinco bloques (0, A, R, B y D) sin que el núcleo web lance una sola excepción ni Godot dé un solo error.
+
 ## Lista
 
 ### 1. `yNombre` (diario.ts): «e» delante de «hie…» e «y» delante de «hí…»
@@ -98,6 +101,33 @@ diferencia. (El mecanismo está puesto por si alguna vez hiciera falta: a una ex
   `Barco.comprar` hace lo mismo con negativos, decimales, 0 y `null` (lo prueba el escenario «barco · quedarse, embarcar,
   comprar y zarpar» de `pruebas/pruebas.gd`). Anotado en la tarea 5 de la G0.
 
+### 5. `runSim` y `runSimCampana` (auto.ts): de las opciones, solo cinco hacen algo
+
+- **Dónde:** `runSim(opciones)` y `runSimCampana(opciones)`, en `src/core/auto.ts`:
+  `const K = Object.assign({}, CONFIG.sim, opciones || {})`, con `OpcionesSim = Partial<typeof CONFIG.sim>`.
+- **Qué pasa:** el tipo dice que a una tanda de simulaciones se le puede cambiar cualquier cifra de `CONFIG.sim`, pero
+  de esa copia `K` solo se leen `estrategias`, `partidas`, `semillaBase`, `maxDias` (en `runSimCampana`, ni esa) y
+  `retenerAdultos`. Todo lo demás (`adaptativa`, `compra`, `reservaDias`, `lamparaMin`, `medicinaDia`…) lo lee el
+  autojugador directamente de `CONFIG.sim`, así que pasarlo en las opciones no cambia nada, y no avisa.
+- **Cómo se reproduce:** `runSim({ partidas: 3, estrategias: ['ciclo'] })` y lo mismo añadiendo
+  `adaptativa: { …, cicloNivel: 1, cicloEncendidas: 1, cicloApagadas: 3 }` dan la misma tabla, y la estrategia se sigue
+  llamando «Alta 4 noches, apagada 1».
+- **Por qué se deja:** la G0 no cambia nada, y nadie lo usa (la página de simulación y `tools/sim.cjs` llaman a las dos
+  sin opciones). `Auto.runSim` y `Auto.runSimCampana` hacen lo mismo: para probar otras cifras hay que cambiarlas en
+  `CONFIG.sim`, que es lo que mira el autojugador. Anotado en la tarea 6 de la G0.
+
+### 6. `runSim` y `runSimCampana` (auto.ts): con 0 partidas, la tabla sale llena de `NaN`
+
+- **Dónde:** las medias y los porcentajes de las dos tablas, en `src/core/auto.ts`: `… / a.length`, `… / res.length`.
+- **Qué pasa:** con `partidas: 0` en las opciones no hay nada que promediar y todo se divide entre 0: las medias, la
+  mediana y los porcentajes salen `NaN` (en JSON, `null`); solo «chelines por noche» y «% de noches a oscuras», que
+  miran antes si hubo alguna noche, salen 0.
+- **Cómo se reproduce:** `runSim({ partidas: 0 })`.
+- **Por qué se deja:** es lo que hace el original con una petición que no tiene sentido, y nadie la hace.
+  `Auto.runSim` y `Auto.runSimCampana` dan lo mismo, cifra a cifra (comprobado a mano contra Node en la tarea 6; no
+  está en el comparador porque Godot avisa por la salida de error cada vez que escribe un `NaN` en JSON). Anotado en la
+  tarea 6 de la G0.
+
 ## Lo que no se ha copiado
 
 Cosas que el núcleo web hace por ser JavaScript y que el núcleo en GDScript **no** repite. Ninguna se alcanza jugando ni
@@ -134,6 +164,13 @@ los dos núcleos no contestan lo mismo.
   El port no tiene excepciones: no llama a ninguna función de evento, da la decisión por tomada (sin resultado, con la
   opción «Seguir») y devuelve `true`. No es una regla distinta, es lo que cada lenguaje hace con un estado que ya está
   mal; se apunta porque ahí los dos núcleos no contestan lo mismo.
+- `elegirEvento(S, i)` con un evento que existe pero no pide decisión: si `S.evento.decision` es `true` y `S.evento.id`
+  es el de un evento de `EVENTS` que no tiene `elegir` (niebla, tormenta, horda, banco, grieta, radio; otro estado
+  estropeado: `tirarEvento` solo pone `decision` a los que tienen opciones), el original **lanza una excepción**
+  (`elegir is not a function`) y deja el evento como estaba. El port hace lo que corresponde en GDScript: Godot da un
+  error de script al pedir una clave que no existe (en el comparador, el `{"error": true}` que casa con la excepción), y
+  el evento se queda también como estaba. Aquí los dos núcleos sí contestan «lo mismo»; se apunta para que conste que
+  ese error de Godot es el del original y no uno del port.
 - `NaN` donde se espera un sí o un no, o un nivel: para JavaScript `NaN` vale por «no»; para GDScript, un número con
   decimales distinto de cero vale por «sí», y `NAN` lo es. Con `resolverLlegada(S, NaN)` el original rechaza y el port
   acoge. Con `fijarLuz(S, NaN)` el original deja `S.luz = NaN` (ni el redondeo ni los límites lo quitan) y el port se
@@ -152,6 +189,11 @@ Anotado en la tarea 4 de la G0 (los dos últimos puntos, en la tarea 5).
   `undefined` (es una función), así que la compra sigue adelante, deja `S.dinero = NaN` y devuelve `true`. El port solo
   vende lo que tiene precio; con lo demás («dinero», «reputacion», «», `null`…) devuelve `false`, igual que el original
   (probado).
+- `comprarDefensa(S, cual)` con una clave heredada: lo mismo. En el original, `CONFIG.barco.defensa['toString']` no es
+  `undefined` (es una función) y su `precio` sí, así que el «no me llega el dinero» no salta: como `cual` no es
+  `'refuerzo'`, **contrata al guardia** (si no había uno), deja `S.dinero = NaN` y devuelve `true`. El port solo vende
+  lo que está en `CONFIG.barco.defensa` (refuerzo y guardia); con cualquier otra cosa devuelve `false` y no toca nada.
+  No se alcanza desde la interfaz, que solo ofrece esas dos.
 - `prevision(S, nivel)` con un nivel que no existe: el original lanza una excepción (no hay `CONFIG.luz.niveles[nivel]`)
   con un nivel negativo, con decimales o mayor que 4. En el port, un índice negativo cuenta desde el final de la lista
   (−1 es el nivel 4) y uno con decimales pierde los decimales; con uno mayor que 4, Godot da un error. La interfaz y el
@@ -161,4 +203,28 @@ Anotado en la tarea 4 de la G0 (los dos últimos puntos, en la tarea 5).
   tira del azar). En el port el argumento es obligatorio: sin él, Godot da un error. Todo el núcleo la llama con `null`
   (la previsión) o con un número (la noche).
 
-Anotado en la tarea 5 de la G0.
+Anotado en la tarea 5 de la G0 (`comprarDefensa`, en la tarea 6).
+
+### D. Estrategias que no existen en el autojugador (auto.ts)
+
+Una estrategia de luz es un nivel (0 a 4) o uno de los textos `'demanda'`, `'demandaApaga'` y `'ciclo'`; la página de
+simulación y `tools/sim.cjs` solo usan las de `CONFIG.sim.estrategias`. Con cualquier otro **texto**, los dos núcleos
+hacen lo mismo (la partida se juega como «demanda» y el nombre de la estrategia es el propio texto; lo compara el bloque B
+del comparador). Donde no contestan lo mismo:
+
+- `nombreEstrategia(n)` con un número que no es un nivel: el original lanza una excepción (no hay
+  `CONFIG.luz.niveles[n]`) con un número negativo, con decimales o mayor que 4. En el port pasa lo que en `prevision`
+  (apartado C): un índice negativo cuenta desde el final de la lista («Luz -1 (Máxima)»), uno con decimales los pierde
+  («Luz 1.5 (Baja)») y con uno mayor que 4 Godot da un error.
+- `simularPartida(n, …)` con un nivel con decimales (1,5): en el original la partida se juega (la luz se redondea cada
+  noche) hasta que llega el primer barco, y ahí lanza una excepción: el autojugador pide la previsión de ese nivel para
+  decidir si contrata al guardia. En el port, por lo mismo que arriba, esa previsión es la del nivel 1 y la partida
+  sigue hasta el final. Con un nivel negativo o mayor que 4 los dos contestan lo mismo (la luz se queda entre apagada y
+  el máximo, y la previsión del barco se pide siempre de un nivel que existe).
+- `nombreEstrategia(x)` con algo que no es un número ni un texto: el original devuelve `String(x)` («1,2» para una
+  lista, «[object Object]» para un objeto, «undefined» sin argumento); el port, lo que escribe Godot («[1, 2]»…), y sin
+  argumento da un error. Con `null` los dos devuelven «null».
+- `simularPartida` con `maxDias` con decimales: el original compara las noches con el número tal cual; en el port es
+  un entero y Godot le quita los decimales al recibirlo.
+
+Anotado en la tarea 6 de la G0.

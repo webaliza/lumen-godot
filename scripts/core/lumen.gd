@@ -1,13 +1,13 @@
 class_name Lumen
 ## El núcleo de reglas de LUMEN, hacia fuera: los mismos nombres que exporta src/core/index.ts del núcleo web (menos
 ## versionAnterior, migrarPartida y migrarHistorial: en Godot no hay partidas antiguas que migrar).
-## Se va llenando tarea a tarea; portadas() dice qué nombres de index.ts están ya aquí.
+## Está completo (tarea 6 de la G0): portadas() trae todos los nombres de index.ts menos esos tres.
 ##
 ## Los datos (CONFIG, EXPERIENCIAS, TAREAS) son los mismos diccionarios que usa el núcleo por dentro, no copias: lo que
 ## se cambie en Lumen.CONFIG lo ven las reglas, como con el «export { CONFIG }» de TypeScript.
 
 
-## Los nombres de index.ts que ya están portados, en el orden de index.ts.
+## Los nombres de index.ts que están portados, en el orden de index.ts: todos, menos los tres de la migración.
 static func portadas() -> PackedStringArray:
 	return PackedStringArray([
 		"CONFIG",
@@ -23,7 +23,7 @@ static func portadas() -> PackedStringArray:
 		"ship", "plazasBarco", "pedirQuedarse", "embarcar", "comprar", "comprarDefensa", "zarpar",
 		"ORDEN_TAREAS", "colaDeTareas", "tareaImposible", "avisosDeTareas", "revisarTareas", "motivoAccion", "resolverTareas",
 		"calcularDefensa", "prevision", "night",
-		"autoTareas",
+		"autoTareas", "simularPartida", "runSim", "runSimCampana", "nombreEstrategia",
 	])
 
 
@@ -307,5 +307,26 @@ static func night(S: Dictionary) -> Dictionary:
 
 # ------------------------------ autojugador ------------------------------
 
+# Una estrategia de luz es un número (luz fija a ese nivel) o "demanda", "demandaApaga" o "ciclo" (ver CONFIG.sim).
+
 static func autoTareas(S: Dictionary) -> void:
 	Auto.autoTareas(S)
+
+
+## Cómo acaba la partida: { dias, ultimoDia, causa, dinero, ganado, puntos, adultos, ninos, noches, apagadas, naufragios,
+## transformaciones, reputacion } (causa "limite": llegó viva a maxDias).
+static func simularPartida(estrategia: Variant, semilla: int, maxDias: int, retener: Variant = false, modo: Variant = "infinito") -> Dictionary:
+	return Auto.simularPartida(estrategia, semilla, maxDias, retener, modo)
+
+
+## opciones: lo que se le cambia a CONFIG.sim para esta tanda ({ "partidas": 20 }…), o nada.
+static func runSim(opciones: Variant = null) -> Array:
+	return Auto.runSim(opciones)
+
+
+static func runSimCampana(opciones: Variant = null) -> Array:
+	return Auto.runSimCampana(opciones)
+
+
+static func nombreEstrategia(estrategia: Variant) -> String:
+	return Auto.nombreEstrategia(estrategia)

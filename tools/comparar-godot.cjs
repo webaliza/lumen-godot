@@ -24,17 +24,23 @@
 //       Al final de cada partida, lo del día del guardián y de la noche a lo que el piloto no llama directamente
 //       (empezarDia, revisarTareas, resolverTareas) o llama poco (costeApagada, accionReparar, accionLampara), con el
 //       estado puesto a mano («fijar»).
-//   B · Simulaciones: pendiente de que se porten sus funciones (se copia de comparar.cjs).
-//   D · Calendario y campaña. De momento, el calendario: fecha, diaDelBarco y esFinDeAnio día a día durante dos años
-//       largos, y factorEstacion. El resto (runSimCampana, las partidas con la horda sin crecer y el día fabricado de
-//       cada estación) se copia de comparar.cjs cuando estén portadas sus funciones.
+//   B · Simulaciones: nombreEstrategia y simularPartida con cada estrategia, y runSim completo.
+//       Y unas llamadas que no están en el original: tandas con otras opciones, estrategias que no son ninguna, la luz
+//       apagada, una partida de 0 días y dos tandas con el agua cambiada (CONFIG.consumo.aguaPorPersona, como horda.porDia
+//       en el bloque D), que dan medianas y porcentajes con decimales y partidas que acaban en sed.
+//   D · Calendario y campaña: fecha, diaDelBarco y esFinDeAnio día a día durante dos años largos, factorEstacion,
+//       runSimCampana y, como ninguna partida simulada sale de la primavera con las reglas tal cual, unas cuantas
+//       partidas con la horda sin crecer (CONFIG.horda.porDia = 0, solo en memoria y en los dos núcleos a la vez: en B,
+//       con la orden «config»): campañas que pasan por las cuatro estaciones y cumplen el contrato, y partidas
+//       infinitas que entran en el año 2. Y un día fabricado de cada estación, con lluvia y sin ella (el estado se pone
+//       en B con «fijar»): la gente a por bayas, a pescar y a por agua, el guardián pesca y recoge agua, y cae la noche.
 //   El bloque C del original (migración de partidas antiguas) no existe aquí: en Godot no hay nada que migrar.
 //
-// --hasta-no-portada: mientras el port no esté completo, lo que queda por portar de auto.ts (PENDIENTES, más abajo) no
-// cuenta como fallo: esas exportaciones se apuntan en la lista de «sin portar», y un bloque de los que las usan (el B y
-// el resto del D) que pide una que falta se deja ahí. Sin la opción, todo eso son diferencias. Y con ella o sin ella,
-// es una diferencia que falte cualquier otra cosa: los bloques 0 (los demás nombres), A, R y el calendario del D
-// tienen que estar enteros (desde la tarea 5 de la G0, las partidas del bloque A se juegan de principio a fin).
+// --hasta-no-portada: ya no perdona nada. El port está completo desde la tarea 6 de la G0 (PENDIENTES, más abajo, está
+// vacía), así que con la opción o sin ella es una diferencia que a Lumen le falte cualquier exportación del núcleo web.
+// La opción se sigue admitiendo para que valgan las órdenes de antes. Mientras duró el port, lo apuntado en PENDIENTES
+// no contaba como fallo: salía en una lista de «sin portar», y un bloque de los que lo usaban (el B y el resto del D)
+// se dejaba donde pidiera algo que faltaba; el mecanismo sigue ahí por si el núcleo web creciera antes que este.
 // --espera S: segundos que se espera cada respuesta del servidor (por defecto, 30). Si una no llega, se dice a qué orden
 // no ha contestado y se sale con 2.
 //
@@ -69,6 +75,9 @@ if (sobran.length || !(SEMILLAS > 0) || !(ESPERA > 0)) {
   process.exit(2);
 }
 const MAX_PASOS = 400;   // pasos del piloto por partida (un paso = una fase resuelta; un día entero cuenta como uno)
+// Las llamadas que juegan cientos de partidas de una vez tardan más que ninguna otra (unos 15 s en Godot): se las espera
+// estas veces más
+const ORDENES_LARGAS = { runSim: 10, runSimCampana: 10 };
 
 let A;
 try { A = require(path.join(RAIZ, REFERENCIA)); } catch (e) {
@@ -158,12 +167,13 @@ function arrancarServidor() {
     pedir(orden) {
       return new Promise(resolver => {
         // Si la respuesta no llega (un bucle sin fin en el núcleo portado, un servidor colgado), se dice con qué orden y se deja
+        const segundos = ESPERA * (ORDENES_LARGAS[orden.fn] || 1);
         const reloj = setTimeout(() => {
           cerrado = true;
-          console.error(`\nEl servidor de Godot no ha contestado en ${ESPERA} s a la orden ${resumen(orden)}` + (donde.bloque ? ` (bloque ${donde.bloque}` + (donde.semilla !== null ? `, semilla ${donde.semilla}` : '') + (donde.paso !== null ? `, paso ${donde.paso}, día ${donde.dia}` : '') + ')' : '') + '. Se deja aquí.');
+          console.error(`\nEl servidor de Godot no ha contestado en ${segundos} s a la orden ${resumen(orden)}` + (donde.bloque ? ` (bloque ${donde.bloque}` + (donde.semilla !== null ? `, semilla ${donde.semilla}` : '') + (donde.paso !== null ? `, paso ${donde.paso}, día ${donde.dia}` : '') + ')' : '') + '. Se deja aquí.');
           hijo.kill();
           process.exit(2);
-        }, ESPERA * 1000);
+        }, segundos * 1000);
         espera = respuesta => { clearTimeout(reloj); resolver(respuesta); };
         hijo.stdin.write(linea(orden));
       });
@@ -271,31 +281,88 @@ const cuenta = o => Object.keys(o).sort().map(k => `${k} ${o[k]}`).join(', ');
 class NoPortada extends Error {
   constructor(nombre) { super(nombre); this.nombre = nombre; }
 }
-// Lo único que --hasta-no-portada perdona desde la tarea 5 de la G0: lo que queda por portar de auto.ts (tarea 6). Son
-// las funciones de los bloques B y del resto del D; en los bloques 0 (cualquier otro nombre), A, R y el calendario del D
-// todo está portado, y que falte algo es una diferencia, con la opción o sin ella.
-const PENDIENTES = ['simularPartida', 'runSim', 'runSimCampana', 'nombreEstrategia'];
+// Lo que --hasta-no-portada perdona: las exportaciones del núcleo web que todavía no están portadas. Desde la tarea 6 de
+// la G0, ninguna: está todo portado, y que falte algo es una diferencia, con la opción o sin ella. (Hasta la tarea 5
+// fueron las cuatro de auto.ts que piden los bloques B y el resto del D: simularPartida, runSim, runSimCampana y
+// nombreEstrategia.)
+const PENDIENTES = [];
 /**
- * B no tiene esa función. Solo se perdona con --hasta-no-portada, si la función es de las PENDIENTES y el bloque lo
- * admite (donde.perdona: los bloques B y el resto del D): entonces se deja ahí lo que se estuviera comparando. En
- * cualquier otro caso es una diferencia.
+ * B no tiene esa función. Solo se perdona con --hasta-no-portada, si la función es de las PENDIENTES (hoy, ninguna) y
+ * el bloque lo admite (donde.perdona: los bloques B y el resto del D): entonces se deja ahí lo que se estuviera
+ * comparando. En cualquier otro caso es una diferencia.
  */
 function noPortada(accion, nombre) {
   if (HASTA_NO_PORTADA && donde.perdona && PENDIENTES.indexOf(nombre) >= 0) throw new NoPortada(nombre);
   cabeceraDeFallo(accion);
-  console.log(`  «${nombre}» no está portada en Godot (Lumen.portadas() no la trae). --hasta-no-portada solo perdona lo que queda de auto.ts (${PENDIENTES.join(', ')}), y solo en los bloques B y D.`);
+  console.log(`  «${nombre}» no está portada en Godot (Lumen.portadas() no la trae).` + (PENDIENTES.length ? ` --hasta-no-portada solo perdona ${PENDIENTES.join(', ')}, y solo en los bloques B y D.` : ' El port está completo: no se perdona ninguna.'));
   salir(1);
+}
+
+/**
+ * Llama a la misma función (sin estado) en los dos núcleos y compara lo que devuelven. Devuelve lo de A.
+ * La usan los bloques B y D.
+ */
+async function llamarSinEstado(nombre, lista) {
+  const accion = `${nombre}(${lista.map(x => JSON.stringify(x)).join(', ')})`;
+  const rA = probar(() => A[nombre](...lista));
+  const rB = await godot({ op: 'llamar', fn: nombre, args: lista, conEstado: false, sinEstado: true });
+  if (rB.noPortada) noPortada(accion, rB.noPortada);
+  contar(nombre);
+  // A la excepción de A le corresponde un {"error": true} de B (como en el bloque A)
+  const excepcion = !!(rA && rA.excepcion);
+  if (excepcion !== !!rB.error) fallo(accion, 'valor devuelto', ser(sinUndefined(rA)), ser(rB.error ? '(error en Godot)' : rB.ret));
+  if (!excepcion) iguales(accion, 'valor devuelto', ser(sinUndefined(rA)), ser(rB.ret));
+  return rA;
+}
+/**
+ * Llama a la misma función en los dos núcleos, cada uno con su partida (SA es la de A; la de B la guarda el servidor),
+ * y compara lo devuelto y los dos estados. Aquí nada debe fallar: una excepción de A o un error de Godot es una
+ * diferencia. Un argumento que sea función (ver «refDe») se resuelve con SA; a B se le manda {ref: id}.
+ * conEstado = false: la función no recibe el estado como primer argumento. La usan los bloques R y D.
+ */
+async function llamarEnPartida(SA, nombre, lista, conEstado, accion) {
+  lista = lista || [];
+  accion = accion || `${nombre}(${lista.map(mostrar).join(', ')})`;
+  const xs = lista.map(x => (typeof x === 'function' ? x(SA) : x));
+  const rA = probar(() => (conEstado === false ? A[nombre](...xs) : A[nombre](SA, ...xs)));
+  const rB = await godot({ op: 'llamar', fn: nombre, args: lista.map(x => (typeof x === 'function' ? { ref: x.id } : x)), conEstado: conEstado !== false });
+  if (rB.noPortada) noPortada(accion, rB.noPortada);
+  contar(nombre);
+  const excepcion = !!(rA && rA.excepcion);
+  if (excepcion || rB.error) fallo(accion, 'valor devuelto', ser(excepcion ? rA : sinUndefined(rA)), ser(rB.error ? '(error en Godot)' : rB.ret));
+  if ((rA === SA) !== rB.esEstado) fallo(accion, 'valor devuelto', ser(rA === SA ? '(el estado)' : sinUndefined(rA)), ser(rB.esEstado ? '(el estado)' : rB.ret));
+  if (rA !== SA) iguales(accion, 'valor devuelto', ser(sinUndefined(rA)), ser(rB.ret));
+  iguales(accion, 'estado', ser(SA), ser(rB.estado));
+  return rA;
+}
+/** El refugiado con ese id (en el faro, en la puerta o en el muelle) de cada estado. */
+function refDe(id) {
+  const f = S => S.refugiados.concat(S.llegadas, S.muelle).find(r => r.id === id) || null;
+  f.etiqueta = 'ref#' + id; f.id = id;
+  return f;
+}
+/** Empieza la misma partida en los dos núcleos y compara los dos estados. Devuelve el de A. */
+async function nuevaPartida(semilla, modo) {
+  const SA = A.newGame(semilla, modo);
+  const nueva = await godot({ op: 'nueva', semilla, modo });
+  if (nueva.noPortada) noPortada(`newGame(${semilla}, '${modo}')`, nueva.noPortada);
+  contar('newGame');
+  if (nueva.error) fallo(`newGame(${semilla}, '${modo}')`, 'valor devuelto', ser('(el estado)'), ser('(error en Godot)'));
+  iguales(`newGame(${semilla}, '${modo}')`, 'estado', ser(SA), ser(nueva.estado));
+  return SA;
 }
 
 /* ------------------------------- bloque 0 -------------------------------- */
 let sinPortar = [];   // con --hasta-no-portada: las exportaciones del núcleo web que Lumen todavía no tiene
+let funcionesDeLumen = [];   // las funciones que exporta Lumen (para la línea de cobertura del final)
 async function bloqueExportaciones() {
   donde.bloque = '0 · exportaciones';
   const B = await godot({ op: 'exportaciones' });   // {nombres: {nombre: 'function' | 'object'}, datos: {nombre: valor}}
   const deLaWeb = Object.keys(A).filter(k => FUERA_DE_LA_G0.indexOf(k) < 0);
+  funcionesDeLumen = Object.keys(B.nombres).filter(k => B.nombres[k] === 'function');
   sinPortar = HASTA_NO_PORTADA ? deLaWeb.filter(k => !(k in B.nombres) && PENDIENTES.indexOf(k) >= 0) : [];
   // Los mismos nombres y del mismo tipo. Un nombre de más en Lumen es siempre una diferencia; uno de menos, también,
-  // salvo, con --hasta-no-portada, los que quedan de auto.ts (PENDIENTES)
+  // salvo, con --hasta-no-portada, los apuntados en PENDIENTES (hoy, ninguno)
   const nombres = (lista, tipoDe) => lista.slice().sort().map(k => `${k}:${tipoDe(k)}`);
   iguales('nombres y tipos de las exportaciones (module.exports frente a Lumen.portadas())', 'exportaciones',
     ser(nombres(deLaWeb.filter(k => sinPortar.indexOf(k) < 0), k => typeof A[k])), ser(nombres(Object.keys(B.nombres), k => B.nombres[k])));
@@ -488,37 +555,14 @@ async function bloqueRefugiados() {
   let SA = null;
   donde.perdona = false;   // en este bloque todo tiene que estar portado
   /** Como el «llamar» del bloque A: la misma función en los dos núcleos, y se comparan lo devuelto y los dos estados. */
-  async function llamar(nombre, lista, conEstado) {
-    lista = lista || [];
-    const accion = `${nombre}(${lista.map(mostrar).join(', ')})`;
-    const xs = lista.map(x => (typeof x === 'function' ? x(SA) : x));
-    const rA = probar(() => (conEstado === false ? A[nombre](...xs) : A[nombre](SA, ...xs)));
-    const rB = await godot({ op: 'llamar', fn: nombre, args: lista.map(x => (typeof x === 'function' ? { ref: x.id } : x)), conEstado: conEstado !== false });
-    if (rB.noPortada) noPortada(accion, rB.noPortada);
-    contar(nombre);
-    const excepcion = !!(rA && rA.excepcion);
-    if (excepcion || rB.error) fallo(accion, 'valor devuelto', ser(excepcion ? rA : sinUndefined(rA)), ser(rB.error ? '(error en Godot)' : rB.ret));   // aquí nada debe fallar
-    if ((rA === SA) !== rB.esEstado) fallo(accion, 'valor devuelto', ser(rA === SA ? '(el estado)' : sinUndefined(rA)), ser(rB.esEstado ? '(el estado)' : rB.ret));
-    if (rA !== SA) iguales(accion, 'valor devuelto', ser(sinUndefined(rA)), ser(rB.ret));
-    iguales(accion, 'estado', ser(SA), ser(rB.estado));
-    return rA;
-  }
-  const ref = id => {
-    const f = S => S.refugiados.concat(S.llegadas, S.muelle).find(r => r.id === id) || null;
-    f.etiqueta = 'ref#' + id; f.id = id;
-    return f;
-  };
+  const llamar = (nombre, lista, conEstado) => llamarEnPartida(SA, nombre, lista, conEstado);
+  const ref = refDe;
   const TAREAS = Object.keys(A.TAREAS).concat('nada');
   {
     for (let semilla = 1; semilla <= PARTIDAS; semilla++) {
       donde.semilla = semilla;
       const modo = semilla % 2 ? 'campana' : 'infinito';
-      SA = A.newGame(semilla, modo);
-      const nueva = await godot({ op: 'nueva', semilla, modo });
-      if (nueva.noPortada) noPortada(`newGame(${semilla}, '${modo}')`, nueva.noPortada);
-      contar('newGame');
-      if (nueva.error) fallo(`newGame(${semilla}, '${modo}')`, 'valor devuelto', ser('(el estado)'), ser('(error en Godot)'));
-      iguales(`newGame(${semilla}, '${modo}')`, 'estado', ser(SA), ser(nueva.estado));
+      SA = await nuevaPartida(semilla, modo);
       const id = SA.refugiados[0].id, r = ref(id), nadie = ref(999);
       await llamar('personas'); await llamar('camasLibres'); await llamar('puntuacion'); await llamar('resumenPartida', ['2026-12-04']);
       await llamar('notaDe', [r], false); await llamar('eficacia', [r], false);
@@ -561,35 +605,156 @@ async function bloqueRefugiados() {
 }
 
 /* ------------------------------- bloque B -------------------------------- */
-// Pendiente: se copia de tools/comparar.cjs del repo web cuando estén portadas simularPartida y runSim. Las funciones
-// sin estado se piden con {op: 'llamar', fn, args, conEstado: false, sinEstado: true}. Es uno de los dos sitios donde
-// --hasta-no-portada perdona lo que falta (donde.perdona = true, y se recoge el NoPortada que lanza noPortada).
+// Es uno de los dos sitios donde --hasta-no-portada perdonaría lo apuntado en PENDIENTES (donde.perdona = true, y se
+// recoge el NoPortada que lanza noPortada); el otro es el resto del bloque D.
+async function bloqueSimulaciones() {
+  donde.bloque = 'B · simulaciones';
+  const antes = llamadas;
+  let delOriginal = 0, conDecimales = false, deSed = false;
+  donde.perdona = true;
+  try {
+    for (const e of A.CONFIG.sim.estrategias) {
+      await llamarSinEstado('nombreEstrategia', [e]);
+      for (let s = 1000; s <= 1049; s++) for (const r of [true, false]) {
+        donde.semilla = s;
+        await llamarSinEstado('simularPartida', [e, s, 300, r]);
+      }
+      donde.semilla = null;
+    }
+    await llamarSinEstado('runSim', []);
+    delOriginal = llamadas - antes;
+    // Lo que sigue no está en el original. Las tandas con otras opciones (runSim() a secas juega siempre un número par
+    // de partidas: la mediana de un número impar no la pisa), una estrategia que no es ninguna (se juega como «demanda»
+    // y su nombre es ella misma), la luz apagada como estrategia y una partida que no llega a empezar
+    await llamarSinEstado('runSim', [{ partidas: 5, maxDias: 30, semillaBase: 7, estrategias: ['ciclo', 0, 'demandaApaga'], retenerAdultos: true }]);
+    await llamarSinEstado('runSim', [{ partidas: 1, estrategias: [3] }]);
+    await llamarSinEstado('runSimCampana', [{ partidas: 3, semillaBase: 2000, estrategias: ['demanda', 4], retenerAdultos: true }]);
+    for (const e of ['otra', '', 0, null]) await llamarSinEstado('nombreEstrategia', [e]);
+    await llamarSinEstado('simularPartida', ['otra', 1000, 60, true, 'campana']);
+    await llamarSinEstado('simularPartida', [0, 1001, 60, false]);
+    await llamarSinEstado('simularPartida', ['ciclo', 1002, 0, false]);
+    // Y dos tandas con el agua cambiada (solo en memoria y en los dos núcleos a la vez, como horda.porDia en el bloque D),
+    // porque con las reglas tal cual las tablas no pasan por todo lo que saben hacer: casi todos los porcentajes salen
+    // enteros antes de redondear, las dos partidas del medio suelen durar lo mismo y el autojugador no muere nunca de sed
+    // (ni una vez en 6400 partidas). Con el triple de agua por persona, ocho partidas dan medianas con medio día y
+    // porcentajes acabados en ,5; con cincuenta veces más, el guardián muere de sed la segunda noche
+    const K = A.CONFIG.consumo, agua = K.aguaPorPersona;
+    try {
+      K.aguaPorPersona = 3;
+      await godot({ op: 'config', ruta: 'consumo.aguaPorPersona', valor: 3 });
+      const ocho = { partidas: 8, semillaBase: 1, estrategias: ['demanda', 2] };
+      const tabla = await llamarSinEstado('runSim', [ocho]), campana = await llamarSinEstado('runSimCampana', [ocho]);
+      const conMedio = f => [13, 38, 63, 88].includes(f.pctHambre);   // 1, 3, 5 o 7 partidas de 8
+      conDecimales = tabla.some(f => f.mediana % 1 !== 0) && tabla.some(conMedio) && campana.some(conMedio);
+      K.aguaPorPersona = 50;
+      await godot({ op: 'config', ruta: 'consumo.aguaPorPersona', valor: 50 });
+      const tres = { partidas: 3, maxDias: 10, estrategias: [2, 'ciclo'] };
+      const una = await llamarSinEstado('simularPartida', [2, 1000, 10, false]);
+      const secas = await llamarSinEstado('runSim', [tres]), secasCampana = await llamarSinEstado('runSimCampana', [tres]);
+      deSed = una.causa === 'sed' && secas.concat(secasCampana).every(f => f.pctHambre === 100);
+    } finally {
+      K.aguaPorPersona = agua;
+      await godot({ op: 'config', ruta: 'consumo.aguaPorPersona', valor: agua });
+    }
+    iguales('CONFIG, después de devolver consumo.aguaPorPersona a su valor', 'CONFIG', ser(A.CONFIG), ser((await godot({ op: 'exportaciones' })).datos.CONFIG));
+  } catch (e) {
+    if (!(e instanceof NoPortada)) throw e;
+    console.log(`B · simulaciones: sin comparar («${e.nombre}» está sin portar)`);
+    return;
+  } finally { donde.perdona = false; donde.semilla = null; }
+  // Si las tandas con el agua cambiada dejan de dar medianas y porcentajes con decimales, o de acabar en sed, ya no
+  // miran lo que dicen mirar
+  if (!conDecimales || !deSed) {
+    console.log(`\nEL BLOQUE B NO LLEGA A DONDE DEBE: las tandas con el triple de agua por persona ${conDecimales ? 'dan' : 'no dan'} medianas y porcentajes con decimales; las de cincuenta veces más ${deSed ? 'acaban' : 'no acaban'} todas en sed. Hay que ajustar sus partidas.`);
+    salir(1);
+  }
+  console.log(`B · simulaciones: ${delOriginal} llamadas (nombreEstrategia y simularPartida con cada estrategia, y runSim), idénticas`);
+  console.log(`    y ${llamadas - antes - delOriginal} más que no están en el original (tandas con otras opciones, estrategias que no son ninguna, la luz apagada, 0 días y tandas con el agua cambiada: medianas y porcentajes con decimales, y la muerte de sed), idénticas`);
+}
 
 /* ------------------------------- bloque D -------------------------------- */
 async function bloqueCalendario() {
   donde.bloque = 'D · calendario y campaña';
   const antes = llamadas, K = A.CONFIG.calendario;
-  /** Llama a la misma función (sin estado) en los dos núcleos y compara lo que devuelven. Devuelve lo de A. */
-  const llamar = async (nombre, lista) => {
-    const accion = `${nombre}(${lista.map(x => JSON.stringify(x)).join(', ')})`;
-    const rA = probar(() => A[nombre](...lista));
-    const rB = await godot({ op: 'llamar', fn: nombre, args: lista, conEstado: false, sinEstado: true });
-    if (rB.noPortada) noPortada(accion, rB.noPortada);
-    contar(nombre);
-    // A la excepción de A le corresponde un {"error": true} de B (como en el bloque A)
-    const excepcion = !!(rA && rA.excepcion);
-    if (excepcion !== !!rB.error) fallo(accion, 'valor devuelto', ser(sinUndefined(rA)), ser(rB.error ? '(error en Godot)' : rB.ret));
-    if (!excepcion) iguales(accion, 'valor devuelto', ser(sinUndefined(rA)), ser(rB.ret));
-    return rA;
-  };
+  const llamar = llamarSinEstado;
   donde.perdona = false;   // el calendario tiene que estar portado entero
   for (let dia = 0; dia <= K.diasPorAnio * 2 + K.diasPorSemana + 1; dia++) for (const f of ['fecha', 'diaDelBarco', 'esFinDeAnio']) await llamar(f, [dia]);
   for (const e of Object.keys(A.CONFIG.estaciones)) for (const que of ['lluvia', 'agua', 'pesca', 'bayas']) await llamar('factorEstacion', [e, que]);
-  // Pendiente (se copia de tools/comparar.cjs cuando estén portadas sus funciones): runSimCampana, simularPartida con la
-  // horda sin crecer (CONFIG.horda.porDia se cambia en B con {op: 'config', ruta: 'horda.porDia', valor}) y un día
-  // fabricado de cada estación con su noche (el estado se pone en B con «fijar»). Esa parte, y el bloque B, son los que
-  // pueden pedir lo que queda de auto.ts: van con «donde.perdona = true» y recogen el NoPortada que lanza noPortada.
-  console.log(`D · calendario: ${llamadas - antes} llamadas (fecha, diaDelBarco y esFinDeAnio de ${K.diasPorAnio * 2 + K.diasPorSemana + 2} días, y factorEstacion), idénticas`);
+  const delCalendario = llamadas - antes;
+  // El resto del bloque es el otro sitio donde --hasta-no-portada perdonaría lo apuntado en PENDIENTES (como el bloque B)
+  const causas = {}, dias = {};
+  let anioMasAlto = 1, tablaConElAnioEntero = false;
+  donde.perdona = true;
+  try {
+    await llamar('runSimCampana', []);
+    // El año entero: con la horda sin crecer, quien sigue la demanda acaba el año (docs/sim-fase-1.md del repo web).
+    // Solo en memoria, y en los dos núcleos a la vez
+    const porDia = A.CONFIG.horda.porDia;
+    A.CONFIG.horda.porDia = 0;
+    await godot({ op: 'config', ruta: 'horda.porDia', valor: 0 });
+    try {
+      for (const e of ['demanda', 'demandaApaga', 2]) for (let s = 1000; s <= 1003; s++) {
+        donde.semilla = s;
+        const c = await llamar('simularPartida', [e, s, K.diasPorAnio * 2, false, 'campana']);
+        causas[c.causa] = (causas[c.causa] || 0) + 1;
+        const i = await llamar('simularPartida', [e, s, K.diasPorAnio + 2 * K.diasPorSemana, false, 'infinito']);
+        anioMasAlto = Math.max(anioMasAlto, A.fecha(i.ultimoDia).anio);
+      }
+      // Y la tabla de la campaña con esas mismas doce partidas (esto no está en el original): con las reglas tal cual
+      // ninguna sale de la primavera, y runSimCampana() da siempre 100, 0, 0, 0 en las estaciones y 0 en el contrato
+      const tabla = await llamar('runSimCampana', [{ partidas: 4, estrategias: ['demanda', 'demandaApaga', 2] }]);
+      tablaConElAnioEntero = tabla.some(f => f.pctInvierno > 0) && tabla.some(f => f.pctContrato > 0 && f.pctContrato < 100);
+    } finally {
+      A.CONFIG.horda.porDia = porDia;
+      await godot({ op: 'config', ruta: 'horda.porDia', valor: porDia });
+      donde.semilla = null;
+    }
+    // Que la CONFIG de B ha vuelto a ser la de A (si no, todo lo que viniera después se compararía con otras reglas)
+    iguales('CONFIG, después de devolver horda.porDia a su valor', 'CONFIG', ser(A.CONFIG), ser((await godot({ op: 'exportaciones' })).datos.CONFIG));
+    // Las estaciones en las tareas y en las acciones del guardián: una partida llevada a su primer día jugable y puesta, en
+    // los dos núcleos a la vez, en el tercer día de cada estación, con lluvia y sin ella
+    const TAREAS_DE_ESTACION = ['bayas', 'pescar', 'agua'];
+    for (const e of Object.keys(K.estaciones)) for (const lluvia of [false, true]) for (let s = 1; s <= 6; s++) {
+      const dia = (K.estaciones[e][0] - 1) * K.diasPorSemana + 3, caso = `${e}${lluvia ? ', con lluvia' : ''}`;
+      donde.semilla = s;
+      const SA = await nuevaPartida(s, 'campana');
+      /** La misma función, cada núcleo con su estado: se comparan lo devuelto y los dos estados. */
+      const los2 = (nombre, lista) => llamarEnPartida(SA, nombre, lista, true, `${nombre} (${caso}, día ${dia})`);
+      for (let tope = 30; SA.fase !== 'dia' && !SA.fin && tope > 0; tope--) {
+        const f = SA.fase;
+        if (f === 'inicio') await los2('morning');
+        else if (f === 'parte') await los2('continuarParte');
+        else if (f === 'llegadas') await los2('resolverLlegada', [true]);
+        else if (f === 'evento') await los2('elegirEvento', [SA.evento.opciones.findIndex(o => !o.off)]);
+        else break;
+      }
+      if (SA.fase !== 'dia' || !SA.refugiados.length) continue;
+      // El día fabricado: se cambia en A y el estado entero se pone en B (hasta aquí eran idénticos)
+      SA.dia = dia; SA.capitulo = A.fecha(dia).semana; SA.barcoDia = A.diaDelBarco(dia); SA.hoy.lluvia = lluvia;
+      await godot({ op: 'fijar', estado: SA });
+      for (let i = 0; i < SA.refugiados.length; i++) {
+        const t = TAREAS_DE_ESTACION[i % TAREAS_DE_ESTACION.length], id = SA.refugiados[i].id, suyo = refDe(id);
+        await los2('tareaImposible', [suyo, t]); await los2('asignarTarea', [id, t]);
+        await los2('rendimientoTarea', [suyo, t]); await los2('textoRendimiento', [suyo, t]);
+      }
+      await los2('accionPescar'); await los2('accionAgua'); await los2('avisosDeTareas'); await los2('night');
+      dias[e] = (dias[e] || 0) + 1;
+    }
+  } catch (e) {
+    if (!(e instanceof NoPortada)) throw e;
+    console.log(`D · calendario: ${delCalendario} llamadas (fecha, diaDelBarco y esFinDeAnio de ${K.diasPorAnio * 2 + K.diasPorSemana + 2} días, y factorEstacion), idénticas`);
+    console.log(`    la campaña, sin comparar («${e.nombre}» está sin portar)`);
+    return;
+  } finally { donde.perdona = false; donde.semilla = null; }
+  // Si ninguna campaña cumple el contrato, ninguna partida infinita pasa de año, falta el día fabricado de alguna
+  // estación o la tabla de la campaña con la horda sin crecer no llega al invierno con unos contratos cumplidos y otros
+  // no, este bloque ya no mira lo que dice mirar
+  if (!causas.contrato || anioMasAlto < 2 || Object.keys(K.estaciones).some(e => !(dias[e] >= 6)) || !tablaConElAnioEntero) {
+    console.log(`\nEL BLOQUE D NO LLEGA A DONDE DEBE: campañas con la horda sin crecer: ${cuenta(causas) || '(ninguna)'}; año más alto en el infinito: ${anioMasAlto}; días fabricados por estación: ${cuenta(dias) || '(ninguno)'}; la tabla de la campaña con la horda sin crecer ${tablaConElAnioEntero ? 'llega' : 'no llega'} al invierno con contratos cumplidos y sin cumplir. Hay que ajustar sus partidas.`);
+    salir(1);
+  }
+  console.log(`D · calendario y campaña: ${llamadas - antes} llamadas (fecha, diaDelBarco y esFinDeAnio de ${K.diasPorAnio * 2 + K.diasPorSemana + 2} días, factorEstacion, runSimCampana, simularPartida y runSimCampana con la horda sin crecer y un día de cada estación con su noche), idénticas`);
+  console.log(`    campañas con la horda sin crecer: ${cuenta(causas)} · el infinito llega al año ${anioMasAlto} · días fabricados: ${cuenta(dias)}`);
 }
 
 (async () => {
@@ -600,10 +765,12 @@ async function bloqueCalendario() {
   await bloqueExportaciones();
   await bloqueAzar();
   await bloqueRefugiados();
+  await bloqueSimulaciones();
   await bloqueCalendario();
   console.log('Llamadas por función: ' + cuenta(cobertura));
-  const nunca = Object.keys(A).filter(k => typeof A[k] === 'function' && !cobertura[k] && FUERA_DE_LA_G0.indexOf(k) < 0);
-  if (nunca.length) console.log(`Sin llamada directa (${nunca.length}): ` + nunca.join(', '));
+  // La cobertura: a cuántas de las funciones que exporta Lumen se ha llamado directamente (y comparado) alguna vez
+  const nunca = funcionesDeLumen.filter(k => !cobertura[k]);
+  console.log(`Cobertura: llamadas directas a ${funcionesDeLumen.length - nunca.length} de las ${funcionesDeLumen.length} funciones que exporta Lumen` + (nunca.length ? ` · sin llamada directa (${nunca.length}): ${nunca.join(', ')}` : ' (todas)'));
   const aMedias = sinPortar.length > 0;
   console.log(`${aMedias ? 'Idénticos hasta donde llega el port' : 'Idénticos'}: ${llamadas} llamadas comparadas en ${((Date.now() - t0) / 1000).toFixed(1)} s.`);
   salir(0);
