@@ -1,0 +1,256 @@
+extends SceneTree
+## Pruebas propias de la G0: los helpers de Js (scripts/core/js.gd) y el azar (scripts/core/azar.gd), contra lo que da
+## JavaScript en las mismas operaciones (pruebas/esperados-js.json, que escribe «node tools/esperados-js.cjs»).
+## Uso: godot --headless --path . --script res://pruebas/pruebas.gd
+## Escribe «OK» y sale con 0 si todo coincide; si no, dice qué falla y sale con 1.
+
+const RUTA := "res://pruebas/esperados-js.json"
+const DOS_32 := 4294967296.0
+const DETALLES_POR_GRUPO := 5   # fallos que se escriben de cada grupo (el resto solo se cuenta)
+
+var _total := 0
+var _fallos := 0
+var _grupo := ""
+var _fallos_del_grupo := 0
+
+
+func _init() -> void:
+	if not FileAccess.file_exists(RUTA):
+		print("Falta %s: se genera con «node tools/esperados-js.cjs»." % RUTA)
+		quit(1)
+		return
+	var esperados = JSON.parse_string(FileAccess.get_file_as_string(RUTA))
+	if not esperados is Dictionary:
+		print("No se puede leer %s." % RUTA)
+		quit(1)
+		return
+	_division(esperados.div)
+	_redondeo(esperados.round)
+	_resto(esperados.mod)
+	_texto(esperados.texto)
+	_to_fixed(esperados.toFixed)
+	_enteros_de_32_bits(esperados.imul)
+	_ordenar(esperados.orden)
+	_clave_numerica()
+	_json()
+	_mulberry32(esperados.mulberry32)
+	_rng_inyectado(esperados.mulberry32["46"])
+	_tiradas(esperados.azar)
+	_cerrar_grupo()
+	if _fallos:
+		print("FALLAN %d de %d comprobaciones" % [_fallos, _total])
+	else:
+		print("OK (%d comprobaciones)" % _total)
+	quit(1 if _fallos else 0)
+
+
+# ------------------------------- utilidades -------------------------------
+
+## El número de 64 bits que viene como 8 bytes en hexadecimal (ver tools/esperados-js.cjs).
+func _num(hex: String) -> float:
+	return hex.hex_decode().decode_double(0)
+
+
+func _empezar(grupo: String) -> void:
+	_cerrar_grupo()
+	_grupo = grupo
+	_fallos_del_grupo = 0
+
+
+func _cerrar_grupo() -> void:
+	if _grupo != "" and _fallos_del_grupo > DETALLES_POR_GRUPO:
+		print("  … y %d fallos más de %s" % [_fallos_del_grupo - DETALLES_POR_GRUPO, _grupo])
+
+
+## Lo obtenido tiene que ser del mismo tipo y valer lo mismo que lo esperado.
+func _igual(que: String, obtenido: Variant, esperado: Variant) -> void:
+	_total += 1
+	if typeof(obtenido) == typeof(esperado) and obtenido == esperado:
+		return
+	_fallos += 1
+	_fallos_del_grupo += 1
+	if _fallos_del_grupo <= DETALLES_POR_GRUPO:
+		print("  FALLA %s · %s: sale %s (%s) y se espera %s (%s)" % [_grupo, que, var_to_str(obtenido), type_string(typeof(obtenido)), var_to_str(esperado), type_string(typeof(esperado))])
+
+
+# --------------------------------- Js ---------------------------------
+
+func _division(casos: Array) -> void:
+	_empezar("Js.div")
+	for c in casos:
+		_igual("%d / %d" % [c[0], c[1]], Js.div(int(c[0]), int(c[1])), _num(c[2]))
+	_igual("5.0 / 2", Js.div(5.0, 2), 2.5)
+	_igual("1 / 4.0", Js.div(1, 4.0), 0.25)
+
+
+func _redondeo(casos: Array) -> void:
+	_empezar("Js.round")
+	for c in casos:
+		var x := _num(c[0])
+		_igual("Math.round(%s)" % var_to_str(x), Js.round(x), _num(c[1]))
+	_igual("Math.round(7), con un entero", Js.round(7), 7.0)
+
+
+func _resto(casos: Array) -> void:
+	_empezar("Js.fmod")
+	for c in casos:
+		var a := _num(c[0])
+		var b := _num(c[1])
+		_igual("%s %% %s" % [var_to_str(a), var_to_str(b)], Js.fmod(a, b), _num(c[2]))
+	_igual("7 % 3, con enteros", Js.fmod(7, 3), 1.0)
+
+
+func _texto(casos: Array) -> void:
+	_empezar("Js.texto")
+	for c in casos:
+		var x := _num(c[0])
+		_igual("String(%s)" % var_to_str(x), Js.texto(x), c[1])
+	_igual("String(3), entero", Js.texto(3), "3")
+	_igual("String(-7), entero", Js.texto(-7), "-7")
+	_igual("String(9007199254740993), entero", Js.texto(9007199254740993), "9007199254740993")
+	_igual("String(NaN)", Js.texto(NAN), "NaN")
+	_igual("String(Infinity)", Js.texto(INF), "Infinity")
+	_igual("String(-Infinity)", Js.texto(-INF), "-Infinity")
+	_igual("String('faro')", Js.texto("faro"), "faro")
+	_igual("String(true)", Js.texto(true), "true")
+
+
+func _to_fixed(casos: Array) -> void:
+	_empezar("Js.to_fixed")
+	for c in casos:
+		var x := _num(c[0])
+		_igual("(%s).toFixed(1)" % var_to_str(x), Js.to_fixed(x, 1), c[1])
+		_igual("(%s).toFixed(2)" % var_to_str(x), Js.to_fixed(x, 2), c[2])
+	_igual("(2.5).toFixed(0)", Js.to_fixed(2.5, 0), "3")
+	_igual("(-2.5).toFixed(0)", Js.to_fixed(-2.5, 0), "-3")
+	_igual("(0.4).toFixed(0)", Js.to_fixed(0.4, 0), "0")
+	_igual("(1.0005).toFixed(3)", Js.to_fixed(1.0005, 3), "1.000")
+	_igual("(7).toFixed(1), con un entero", Js.to_fixed(7, 1), "7.0")
+
+
+func _enteros_de_32_bits(casos: Array) -> void:
+	_empezar("Js.imul")
+	for c in casos:
+		_igual("Math.imul(%d, %d)" % [c[0], c[1]], Js.imul(int(c[0]), int(c[1])), int(c[2]))
+	_empezar("Js.u32 y Js.i32")
+	_igual("-1 >>> 0", Js.u32(-1), 4294967295)
+	_igual("4294967301 >>> 0", Js.u32(4294967301), 5)
+	_igual("-2147483648 >>> 0", Js.u32(-2147483648), 2147483648)
+	_igual("7 >>> 0", Js.u32(7), 7)
+	_igual("4294967295 | 0", Js.i32(4294967295), -1)
+	_igual("2147483648 | 0", Js.i32(2147483648), -2147483648)
+	_igual("2147483647 | 0", Js.i32(2147483647), 2147483647)
+	_igual("-2147483649 | 0", Js.i32(-2147483649), 2147483647)
+	_igual("6442450944 | 0", Js.i32(6442450944), -2147483648)
+	_igual("-5 | 0", Js.i32(-5), -5)
+
+
+func _ordenar(orden: Dictionary) -> void:
+	_empezar("Js.ordenar")
+	var ids := func(lista: Array) -> Array: return lista.map(func(o): return int(o.id))
+	var enteros := func(lista: Array) -> Array: return lista.map(func(n): return int(n))
+	var asc: Array = orden.entrada.duplicate()
+	Js.ordenar(asc, func(a, b): return a.clave - b.clave)
+	_igual("de menor a mayor, con empates", ids.call(asc), enteros.call(orden.ascendente))
+	var desc: Array = orden.entrada.duplicate()
+	Js.ordenar(desc, func(a, b): return b.clave - a.clave)
+	_igual("de mayor a menor, con empates", ids.call(desc), enteros.call(orden.descendente))
+	var todos_empatan: Array = orden.entrada.duplicate()
+	Js.ordenar(todos_empatan, func(_a, _b): return 0)
+	_igual("todos empatan: nadie se mueve", ids.call(todos_empatan), ids.call(orden.entrada))
+	var numeros := [5, 3, 9, 1, 3, 8, 0, 7, 2, 6, 4]
+	Js.ordenar(numeros, func(a, b): return a - b)
+	_igual("números", numeros, [0, 1, 2, 3, 3, 4, 5, 6, 7, 8, 9])
+	var vacia := []
+	Js.ordenar(vacia, func(a, b): return a - b)
+	_igual("lista vacía", vacia, [])
+
+
+func _clave_numerica() -> void:
+	_empezar("Js.poner_clave_numerica")
+	var d := {}
+	Js.poner_clave_numerica(d, 10, "diez")
+	Js.poner_clave_numerica(d, 3, "tres")
+	Js.poner_clave_numerica(d, 7, "siete")
+	_igual("claves tras 10, 3, 7", d.keys(), ["3", "7", "10"])
+	_igual("valores tras 10, 3, 7", d.values(), ["tres", "siete", "diez"])
+	Js.poner_clave_numerica(d, 7, "SIETE")
+	_igual("al repetir una clave no cambia el orden", d.keys(), ["3", "7", "10"])
+	_igual("al repetir una clave cambia el valor", d["7"], "SIETE")
+	var mixto := {"nombre": "x", "20": 1}
+	Js.poner_clave_numerica(mixto, 5, 2)
+	_igual("las claves numéricas, antes que las de texto", mixto.keys(), ["5", "20", "nombre"])
+
+
+func _json() -> void:
+	_empezar("Js.json")
+	_igual("orden de inserción y todos los decimales", Js.json({"b": 1, "a": 0.1 + 0.2, "c": [1.5, 3, "ñ", null, true], "d": {}}),
+		"{\"b\":1,\"a\":0.30000000000000004,\"c\":[1.5,3,\"ñ\",null,true],\"d\":{}}")
+
+
+# -------------------------------- Azar --------------------------------
+
+func _mulberry32(tiradas: Dictionary) -> void:
+	for semilla_texto: String in tiradas:
+		var semilla := int(semilla_texto)
+		var esperadas: Array = tiradas[semilla_texto]
+		_empezar("Azar.mulberry32(%d)" % semilla)
+		var g := Azar.mulberry32(semilla)
+		for i in esperadas.size():
+			_igual("tirada %d" % (i + 1), g.call() * DOS_32, esperadas[i])
+		# rand(S) con S.rng = la semilla da las mismas tiradas, y S.rng queda como entero de 32 bits con signo
+		_empezar("Azar.rand, S.rng = %d" % semilla)
+		var S := {"rng": semilla}
+		var fuera := 0
+		for i in esperadas.size():
+			_igual("tirada %d" % (i + 1), Azar.rand(S) * DOS_32, esperadas[i])
+			if typeof(S.rng) != TYPE_INT or S.rng < -2147483648 or S.rng > 2147483647:
+				fuera += 1
+		_igual("veces que S.rng no es un entero de 32 bits con signo", fuera, 0)
+		_igual("mulberry32 con la semilla negativa equivalente (>>> 0)", Azar.mulberry32(semilla - 4294967296).call() * DOS_32, esperadas[0])
+
+
+func _rng_inyectado(esperadas: Array) -> void:
+	_empezar("Azar.usarRng")
+	var S := {"rng": 1}
+	Azar.usarRng(Azar.mulberry32(46))
+	for i in 5:
+		_igual("con generador inyectado, tirada %d" % (i + 1), Azar.rand(S) * DOS_32, esperadas[i])
+	_igual("el generador inyectado no toca S.rng", S.rng, 1)
+	Azar.usarRng(null)
+	S.rng = 46
+	_igual("al quitarlo, vuelve el de S.rng", Azar.rand(S) * DOS_32, esperadas[0])
+	Azar.usarRng(Azar.mulberry32(46))
+	Azar.usarRng()
+	S.rng = 46
+	_igual("usarRng() sin argumento también lo quita", Azar.rand(S) * DOS_32, esperadas[0])
+
+
+## Las tiradas de azar.ts (copiadas tal cual en tools/esperados-js.cjs), una detrás de otra sobre el mismo estado.
+func _tiradas(azar: Dictionary) -> void:
+	_empezar("Azar: rInt, pick, chance, redondeoAzar, elegirPonderado")
+	var S := {"rng": int(azar.semilla)}
+	var paso := 0
+	for p: Array in azar.pasos:
+		paso += 1
+		match p[0]:
+			"rInt":
+				_igual("paso %d, rInt(S, %d, %d)" % [paso, p[1], p[2]], Azar.rInt(S, int(p[1]), int(p[2])), int(p[3]))
+			"pick":
+				_igual("paso %d, pick(S, %s)" % [paso, p[1]], Azar.pick(S, p[1]), p[2])
+			"chance":
+				_igual("paso %d, chance(S, %s)" % [paso, _num(p[1])], Azar.chance(S, _num(p[1])), p[2])
+			"redondeoAzar":
+				_igual("paso %d, redondeoAzar(S, %s)" % [paso, _num(p[1])], Azar.redondeoAzar(S, _num(p[1])), int(p[2]))
+			"elegirPonderado":
+				var pesos: Array = p[1].map(_num)
+				_igual("paso %d, elegirPonderado(S, %s)" % [paso, pesos], Azar.elegirPonderado(S, pesos), int(p[2]))
+	_igual("S.rng al final", S.rng, int(azar.rngFinal))
+	_igual("pick de una lista vacía (undefined en JS)", Azar.pick(S, []), null)
+	_igual("elegirPonderado con pesos enteros", Azar.elegirPonderado({"rng": 46}, [1, 2, 3, 4]), Azar.elegirPonderado({"rng": 46}, [1.0, 2.0, 3.0, 4.0]))
+	_empezar("Azar.clamp")
+	_igual("clamp(5, 0, 3)", Azar.clamp(5, 0, 3), 3)
+	_igual("clamp(-1, 0, 3)", Azar.clamp(-1, 0, 3), 0)
+	_igual("clamp(2, 0, 3)", Azar.clamp(2, 0, 3), 2)
+	_igual("clamp(0.5, 0, 1)", Azar.clamp(0.5, 0, 1), 0.5)
+	_igual("clamp(1.5, 0, 1)", Azar.clamp(1.5, 0, 1), 1)

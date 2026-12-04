@@ -1,0 +1,8 @@
+# Godot: caché de importación y de clases (se regenera con --import)
+.godot/
+
+# Notas de trabajo de los agentes
+.superpowers/
+
+# Lo escribe tools/esperados-js.cjs (sale igual cada vez)
+pruebas/esperados-js.json

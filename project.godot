@@ -1,0 +1,15 @@
+; Proyecto de Godot de LUMEN (fase G0: solo el núcleo de reglas, sin escena principal todavía).
+; Formato de Godot: se puede editar a mano; el editor lo reescribe al guardar los ajustes del proyecto.
+
+config_version=5
+
+[application]
+
+config/name="LUMEN"
+config/description="LUMEN — el faro. Juego de gestión por turnos."
+config/features=PackedStringArray("4.7")
+
+[debug]
+
+file_logging/enable_file_logging=false
+file_logging/enable_file_logging.pc=false

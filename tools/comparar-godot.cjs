@@ -1,0 +1,457 @@
+// Comparador paso a paso entre el núcleo web de LUMEN (A) y el núcleo portado a Godot (B).
+// Uso: node tools/comparar-godot.cjs [--semillas N] [--hasta-no-portada]
+// A es referencia/lumen-core-web-final.cjs (el núcleo web compilado, que no se toca). B es un proceso de Godot sin
+// ventana, el «servidor del núcleo» (pruebas/servidor_nucleo.gd): por cada llamada que se hace en A, se le pide lo mismo
+// a B, que contesta con lo devuelto y con el estado de su partida en JSON; aquí se comparan.
+// La ruta de Godot sale de la variable LUMEN_GODOT (si no está, la de GODOT_POR_DEFECTO, más abajo).
+// Sale con 0 si los dos núcleos se comportan igual; con 1 (y un informe de la primera diferencia) si no; con 2 si los
+// argumentos no valen o no se puede arrancar Godot o cargar el núcleo web.
+//
+// Es tools/comparar.cjs del repo web con B al otro lado de una tubería: el piloto del bloque A toma las mismas
+// decisiones (salen de un generador propio de este script, nunca del azar de los núcleos) y la primera diferencia se
+// busca igual. Los bloques, como allí:
+//   0 · Exportaciones. De momento, solo mulberry32 (4 semillas, 5 tiradas de cada una); los nombres, los tipos y los
+//       datos (CONFIG, TAREAS…) se añaden cuando estén portados (la orden «exportaciones» del servidor ya los da).
+//   A · Partidas al azar paso a paso: tras cada llamada se comparan el valor devuelto y el estado entero. La mitad se
+//       juega en modo campaña y la otra mitad en el infinito.
+//   B · Simulaciones y D · Calendario y campaña: pendientes de que se porten sus funciones (se copian de comparar.cjs).
+//   El bloque C del original (migración de partidas antiguas) no existe aquí: en Godot no hay nada que migrar.
+//
+// --hasta-no-portada: mientras el port no esté completo, una partida que pide una función que Lumen todavía no tiene
+// se deja ahí y cuenta como «cubierta hasta <esa función>», sin fallo. Sin la opción, eso es una diferencia.
+//
+// Lo que cambia respecto al original, por ser B otro lenguaje:
+//   · Devolver undefined y devolver null es lo mismo (GDScript solo tiene null).
+//   · Donde el núcleo web lanza una excepción, el servidor tiene que responder {"error": true} en esa misma llamada, y
+//     al revés: un error de Godot donde el núcleo web no falla es una diferencia. La partida se deja ahí.
+//   · El estado de B llega como texto JSON y se vuelve a escribir con JSON.stringify para compararlo: «3.0» y «3» son el
+//     mismo número. Ojo: al leerlo, JavaScript coloca las claves numéricas de un objeto de menor a mayor, así que el
+//     orden de esas claves (las de «decisiones» del barco) no lo ve este comparador: lo prueba pruebas/pruebas.gd.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { spawn, spawnSync } = require('child_process');
+
+const RAIZ = path.join(__dirname, '..');
+const GODOT_POR_DEFECTO = 'C:\\Users\\Francisco\\Downloads\\Godot_v4.7.2-stable_win64.exe\\Godot_v4.7.2-stable_win64_console.exe';
+const GODOT = process.env.LUMEN_GODOT || GODOT_POR_DEFECTO;
+const REFERENCIA = 'referencia/lumen-core-web-final.cjs';
+const FUERA_DE_LA_G0 = ['versionAnterior', 'migrarPartida', 'migrarHistorial'];   // no se portan
+
+const args = process.argv.slice(2);
+const iSem = args.indexOf('--semillas');
+const SEMILLAS = iSem >= 0 ? parseInt(args[iSem + 1], 10) : 200;
+const HASTA_NO_PORTADA = args.indexOf('--hasta-no-portada') >= 0;
+const sobran = args.filter((a, i) => a !== '--hasta-no-portada' && !(iSem >= 0 && (i === iSem || i === iSem + 1)));
+if (sobran.length || !(SEMILLAS > 0)) {
+  console.error('Uso: node tools/comparar-godot.cjs [--semillas N] [--hasta-no-portada]');
+  process.exit(2);
+}
+const MAX_PASOS = 400;   // pasos del piloto por partida (un paso = una fase resuelta; un día entero cuenta como uno)
+
+let A;
+try { A = require(path.join(RAIZ, REFERENCIA)); } catch (e) {
+  console.error(`No se puede cargar ${REFERENCIA}: ${e.message}`);
+  process.exit(2);
+}
+
+/* ------------------------------ el servidor de Godot ------------------------------ */
+/** Todos los .gd de una carpeta del proyecto (y de las de dentro), como rutas res://. */
+function guiones(carpeta) {
+  const dir = path.join(RAIZ, carpeta);
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(e =>
+    e.isDirectory() ? guiones(carpeta + '/' + e.name) : e.name.endsWith('.gd') ? ['res://' + carpeta + '/' + e.name] : []);
+}
+/**
+ * Godot solo conoce las clases con nombre (class_name Js, Azar, Lumen…) si están apuntadas en su caché del proyecto
+ * (.godot/, que no se guarda en git), y esa caché solo la escribe el editor. Si falta, o no coincide con los class_name
+ * que hay en scripts/, se rehace con «godot --headless --import» (unos segundos).
+ */
+function prepararGodot() {
+  if (!fs.existsSync(GODOT)) {
+    console.error(`No se encuentra Godot en ${GODOT}. Pon su ruta en la variable LUMEN_GODOT.`);
+    process.exit(2);
+  }
+  const cache = path.join(RAIZ, '.godot', 'global_script_class_cache.cfg');
+  const declaradas = guiones('scripts').map(ruta => {
+    const m = /^class_name\s+(\w+)/m.exec(fs.readFileSync(path.join(RAIZ, ruta.slice('res://'.length)), 'utf8'));
+    return m ? `${m[1]} ${ruta}` : null;
+  }).filter(Boolean).sort();
+  const apuntadas = () => {
+    if (!fs.existsSync(cache)) return null;
+    const lista = [], re = /"class": &"(\w+)"[\s\S]*?"path": "([^"]+)"/g, texto = fs.readFileSync(cache, 'utf8');
+    for (let m; (m = re.exec(texto));) if (m[2].startsWith('res://scripts/')) lista.push(`${m[1]} ${m[2]}`);
+    return lista.sort();
+  };
+  if (JSON.stringify(apuntadas()) === JSON.stringify(declaradas)) return;
+  console.log('Godot: se rehace la caché de clases del proyecto (--import)…');
+  spawnSync(GODOT, ['--headless', '--no-header', '--path', RAIZ, '--import'], { stdio: 'ignore' });
+  if (JSON.stringify(apuntadas()) !== JSON.stringify(declaradas)) {
+    console.error('Godot no ha apuntado las clases de scripts/ en .godot/global_script_class_cache.cfg. Prueba a mano: godot --headless --path . --import');
+    process.exit(2);
+  }
+}
+
+const bytes = Buffer.alloc(8);
+/**
+ * Una orden para el servidor, en una línea. Los números que no son enteros corrientes van como {"f64": sus 8 bytes en
+ * hexadecimal}: el lector de JSON de Godot no siempre devuelve el mismo número (ver pruebas/servidor_nucleo.gd).
+ * Todo en ASCII, porque el servidor lee las líneas largas en trozos de 65.536 caracteres, y nunca con un largo múltiplo
+ * de eso (no sabría si la línea ha terminado).
+ */
+function linea(orden) {
+  let t = JSON.stringify(orden, (k, v) => {
+    if (typeof v !== 'number' || Number.isSafeInteger(v)) return v;
+    bytes.writeDoubleLE(v);
+    return { f64: bytes.toString('hex') };
+  }).replace(/[\u0080-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+  if (t.length % 65536 === 0) t += ' ';
+  return t + '\n';
+}
+
+let servidor = null;
+/** Arranca el servidor del núcleo. pedir(orden) devuelve una promesa con su respuesta. */
+function arrancarServidor() {
+  const hijo = spawn(GODOT, ['--headless', '--no-header', '--path', RAIZ, '--script', 'res://pruebas/servidor_nucleo.gd'], { stdio: ['pipe', 'pipe', 'inherit'] });
+  let resto = '', espera = null, cerrado = false;
+  const seAcabo = que => {
+    if (cerrado) return;
+    console.error(`\nEl servidor de Godot ${que}. Lo que haya dicho está más arriba.`);
+    process.exit(2);
+  };
+  hijo.on('error', e => seAcabo(`no arranca (${e.message})`));
+  hijo.on('exit', codigo => seAcabo(`ha terminado antes de tiempo (código ${codigo})`));
+  hijo.stdin.on('error', () => {});   // si el servidor muere, lo dice el «exit» de arriba
+  hijo.stdout.setEncoding('utf8');
+  hijo.stdout.on('data', trozo => {
+    resto += trozo;
+    for (let i; (i = resto.indexOf('\n')) >= 0;) {
+      const texto = resto.slice(0, i).replace(/\r$/, '');
+      resto = resto.slice(i + 1);
+      if (texto[0] !== '{' || !espera) { if (texto) console.error('[godot] ' + texto); continue; }   // no es una respuesta
+      const resolver = espera;
+      espera = null;
+      resolver(JSON.parse(texto));
+    }
+  });
+  return {
+    pedir(orden) {
+      return new Promise(resolver => { espera = resolver; hijo.stdin.write(linea(orden)); });
+    },
+    cerrar() { cerrado = true; hijo.stdin.end(); }
+  };
+}
+/** Pide algo al servidor. Una orden que el servidor no entiende es un fallo de este script, no una diferencia. */
+async function godot(orden) {
+  const r = await servidor.pedir(orden);
+  if (r.motivo) {
+    console.error(`\nEl servidor de Godot no entiende ${JSON.stringify(orden).slice(0, 200)}: ${r.motivo}`);
+    salir(2);
+  }
+  return r;
+}
+function salir(codigo) {
+  if (servidor) servidor.cerrar();
+  process.exit(codigo);
+}
+
+/** Copia de mulberry32 para las decisiones del piloto: no se toca el azar de los núcleos. */
+function mulberry32(semilla) {
+  let a = semilla >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* ------------------------- comparación e informe ------------------------- */
+const ser = v => (v === undefined ? 'undefined' : JSON.stringify(v));
+const deTexto = t => (t === undefined || t === 'undefined' ? undefined : JSON.parse(t));
+const tipo = v => (Array.isArray(v) ? 'lista' : v === null ? 'null' : typeof v);
+function corto(v) {
+  const t = v === undefined ? '(no existe)' : JSON.stringify(v);
+  return t.length > 160 ? t.slice(0, 160) + '…' : t;
+}
+/** Primera ruta de propiedad en la que difieren dos valores ya pasados por JSON (p. ej. «refugiados[2].moral: 54 ≠ 55»). */
+function primeraDiferencia(a, b, ruta) {
+  if (a === b) return null;
+  const ta = tipo(a), tb = tipo(b);
+  if (ta !== tb || (ta !== 'lista' && ta !== 'object')) return `${ruta || '(valor)'}: ${corto(a)} ≠ ${corto(b)}`;
+  if (ta === 'lista') {
+    for (let i = 0; i < Math.min(a.length, b.length); i++) {
+      const d = primeraDiferencia(a[i], b[i], `${ruta}[${i}]`);
+      if (d) return d;
+    }
+    return a.length !== b.length ? `${ruta}.length: ${a.length} ≠ ${b.length}` : null;
+  }
+  const ka = Object.keys(a), kb = Object.keys(b), sub = k => (ruta ? ruta + '.' + k : k);
+  for (const k of ka) {
+    if (!(k in b)) return `${sub(k)}: ${corto(a[k])} ≠ (no existe)`;
+    const d = primeraDiferencia(a[k], b[k], sub(k));
+    if (d) return d;
+  }
+  for (const k of kb) if (!(k in a)) return `${sub(k)}: (no existe) ≠ ${corto(b[k])}`;
+  return ka.join() !== kb.join() ? `${ruta || '(valor)'}: mismas claves en distinto orden (${ka.join()} ≠ ${kb.join()})` : null;
+}
+
+let llamadas = 0;                // llamadas comparadas en total
+const cobertura = {};            // cuántas veces se ha llamado directamente a cada función exportada
+const donde = { bloque: '', semilla: null, paso: null, dia: null };
+/** Apunta una llamada comparada. */
+function contar(nombre) { llamadas++; cobertura[nombre] = (cobertura[nombre] || 0) + 1; }
+function cabeceraDeFallo(accion) {
+  console.log('\nDIFERENCIA');
+  console.log('  bloque:  ' + donde.bloque);
+  if (donde.semilla !== null) console.log('  semilla: ' + donde.semilla);
+  if (donde.paso !== null) console.log(`  paso:    ${donde.paso} (día ${donde.dia})`);
+  console.log('  acción:  ' + accion);
+}
+function fallo(accion, que, a, b) {
+  cabeceraDeFallo(accion);
+  console.log(`  primera diferencia (${que}, A ≠ B): ` + (primeraDiferencia(deTexto(a), deTexto(b), '') || `${corto(deTexto(a))} ≠ ${corto(deTexto(b))}`));
+  salir(1);
+}
+/** Compara dos textos ya serializados; si no coinciden, informa y termina. */
+function iguales(accion, que, a, b) { if (a !== b) fallo(accion, que, a, b); }
+
+const mostrar = v => (typeof v === 'function' ? v.etiqueta : JSON.stringify(v));
+/** Ejecuta una función y devuelve lo que devuelve, o la excepción que lanza (también se compara). */
+function probar(f) {
+  try { return f(); } catch (e) { return { excepcion: String(e && e.message || e) }; }
+}
+/** Lo devuelto por A, como lo puede devolver B: GDScript no tiene undefined. */
+const sinUndefined = v => (v === undefined ? null : v);
+
+const cuenta = o => Object.keys(o).sort().map(k => `${k} ${o[k]}`).join(', ');
+
+/** Lo que se lanza (por dentro) cuando B contesta que una función aún no está portada. */
+class NoPortada extends Error {
+  constructor(nombre) { super(nombre); this.nombre = nombre; }
+}
+const cubiertasHasta = {};   // con --hasta-no-portada: en qué función se ha quedado cada partida
+/** B no tiene esa función: con --hasta-no-portada se deja ahí lo que se estuviera comparando; sin ella, es una diferencia. */
+function noPortada(accion, nombre) {
+  if (HASTA_NO_PORTADA) throw new NoPortada(nombre);
+  cabeceraDeFallo(accion);
+  console.log(`  «${nombre}» no está portada todavía en Godot (Lumen.portadas() no la trae). Con --hasta-no-portada no cuenta como fallo.`);
+  salir(1);
+}
+
+/* ------------------------------- bloque 0 -------------------------------- */
+let portadas = [];   // los nombres que Lumen dice tener ya
+async function bloqueExportaciones() {
+  donde.bloque = '0 · exportaciones';
+  portadas = Object.keys((await godot({ op: 'exportaciones' })).nombres);
+  const deLaWeb = Object.keys(A).filter(k => FUERA_DE_LA_G0.indexOf(k) < 0);
+  const ajenas = portadas.filter(k => deLaWeb.indexOf(k) < 0);
+  if (ajenas.length) fallo('nombres de Lumen.portadas()', 'exportaciones', ser([]), ser(ajenas));   // nombres que el núcleo web no exporta
+  for (const s of [0, 1, 46, 0xffffffff]) {
+    const gA = A.mulberry32(s), vB = (await godot({ op: 'mulberry32', semilla: s, cuantos: 5 })).valores;
+    for (let i = 0; i < 5; i++) iguales(`mulberry32(${s}), valor ${i + 1}`, 'valor devuelto', ser(gA()), ser(vB[i]));
+    contar('mulberry32');
+  }
+  console.log(`0 · exportaciones: ${portadas.length} de ${deLaWeb.length} nombres portados; mulberry32, idéntico`);
+}
+
+/* ------------------------------- bloque A -------------------------------- */
+const finales = {}, eventos = {}, modos = {};   // cómo acaban las partidas del bloque A, qué eventos salen y en qué modo se juegan
+const sucesos = { transformaciones: 0, naufragios: 0, muertos: 0 };
+let capituloMasAlto = 0;
+
+async function partidaAlAzar(semilla) {
+  donde.semilla = semilla; donde.paso = 0; donde.dia = 0;
+  const rng = mulberry32(semilla ^ 0x9e3779b9);
+  const azar = n => Math.floor(rng() * n), elige = arr => arr[azar(arr.length)], suerte = p => rng() < p;
+  const C = A.CONFIG;
+  let SA = null, SB = null, roto = false;   // SB: el último estado que ha mandado B
+
+  /**
+   * Llama a la misma función en los dos núcleos y compara lo devuelto y los dos estados.
+   * Un argumento que sea función se resuelve con cada estado (para pasar «el mismo» refugiado de cada partida): a B se
+   * le manda {ref: id}. conEstado = false: la función no recibe el estado como primer argumento.
+   */
+  async function llamar(nombre, lista, conEstado) {
+    lista = lista || [];
+    const accion = `${nombre}(${lista.map(mostrar).join(', ')})`;
+    const con = (S, L) => () => {
+      const xs = lista.map(x => (typeof x === 'function' ? x(S) : x));
+      return conEstado === false ? L[nombre](...xs) : L[nombre](S, ...xs);
+    };
+    const rA = probar(con(SA, A));
+    const rB = await godot({ op: 'llamar', fn: nombre, args: lista.map(x => (typeof x === 'function' ? { ref: x.id } : x)), conEstado: conEstado !== false });
+    if (rB.noPortada) noPortada(accion, rB.noPortada);
+    contar(nombre);
+    const excepcion = !!(rA && rA.excepcion);
+    if (excepcion || rB.error) {
+      // Godot no tiene excepciones: a la de A le corresponde un {"error": true} de B, y la partida se deja ahí
+      if (excepcion !== !!rB.error) fallo(accion, 'valor devuelto', ser(excepcion ? rA : (rA === SA ? '(el estado)' : sinUndefined(rA))), ser(rB.error ? '(error en Godot)' : (rB.esEstado ? '(el estado)' : rB.ret)));
+      roto = true;
+      return rA;
+    }
+    SB = rB.estado;
+    // Devolver el propio estado y devolver otra cosa (aunque se parezca) no es lo mismo
+    if ((rA === SA) !== rB.esEstado) fallo(accion, 'valor devuelto', ser(rA === SA ? '(el estado)' : sinUndefined(rA)), ser(rB.esEstado ? '(el estado)' : rB.ret));
+    if (rA !== SA) iguales(accion, 'valor devuelto', ser(sinUndefined(rA)), ser(rB.ret));
+    iguales(accion, 'estado', ser(SA), ser(SB));
+    return rA;
+  }
+  /** El refugiado con ese id (en el faro, en la puerta o en el muelle) de cada estado. */
+  const ref = id => {
+    const f = S => S.refugiados.concat(S.llegadas, S.muelle).find(r => r.id === id) || null;
+    f.etiqueta = 'ref#' + id; f.id = id;
+    return f;
+  };
+  const idAlAzar = () => (SA.refugiados.length ? elige(SA.refugiados).id : 0);
+
+  // Estilo de la partida: de ordenada (caos 0: atiende lo que falta, deja las tareas del autojugador, da la luz que piden)
+  // a caótica (caos 1: todo al azar). Una de cada cuatro descuida la despensa (para que haya finales por hambre y sed).
+  // Una de cada diez se juega con un generador inyectado con usarRng.
+  const caos = Math.pow(rng(), 1.5), pOscuro = caos * 0.2, descuidada = suerte(0.25);
+  const inyectado = semilla % 10 === 0;
+  const escaso = recursos => recursos.slice().sort((a, b) => SA[a] - SA[b])[0];
+  // Las semillas impares, en modo campaña; las pares, en el infinito
+  const modo = semilla % 2 ? 'campana' : 'infinito';
+
+  try {
+    if (inyectado) { A.usarRng(mulberry32(semilla)); await godot({ op: 'usarRng', semilla }); contar('usarRng'); }
+    SA = A.newGame(semilla, modo);
+    const nueva = await godot({ op: 'nueva', semilla, modo });
+    if (nueva.noPortada) noPortada(`newGame(${semilla}, '${modo}')`, nueva.noPortada);
+    contar('newGame');
+    if (nueva.error) fallo(`newGame(${semilla}, '${modo}')`, 'valor devuelto', ser('(el estado)'), ser('(error en Godot)'));
+    SB = nueva.estado;
+    iguales(`newGame(${semilla}, '${modo}')`, 'estado', ser(SA), ser(SB));
+    modos[SA.modo || 'sin modo'] = (modos[SA.modo || 'sin modo'] || 0) + 1;
+
+    while (!SA.fin && !roto && donde.paso < MAX_PASOS) {
+      donde.paso++; donde.dia = SA.dia;
+      switch (SA.fase) {
+        case 'inicio': case 'noche':
+          await llamar('morning'); break;
+        case 'parte':
+          if (suerte(0.05)) await llamar(elige(['resolverLlegada', 'elegirEvento', 'zarpar', 'night', 'accionPescar']), [0]);   // fuera de fase: no debe pasar nada
+          await llamar('continuarParte'); break;
+        case 'llegadas': {
+          const r = SA.llegadas[0];
+          await llamar('esDiaDeBarco'); await llamar('camasLibres'); await llamar('penaRechazo', [ref(r.id)]);
+          if (r.vendaje && suerte(0.7)) await llamar('examinar', [ref(r.id)]);
+          const x = rng();
+          if (x < 0.05 + 0.2 * caos) await llamar('hacerSitio', [idAlAzar()]);
+          else await llamar('resolverLlegada', [x < 0.85]);
+          break;
+        }
+        case 'evento': {
+          if (SA.evento.decision || !SA.evento.resultado.length) eventos[SA.evento.id] = (eventos[SA.evento.id] || 0) + 1;
+          const ops = SA.evento.opciones, validas = ops.map((o, i) => i).filter(i => !ops[i].off);
+          if (suerte(0.05)) await llamar('elegirEvento', [ops.length + azar(2)]);   // opción que no existe
+          await llamar('elegirEvento', [elige(validas)]);
+          break;
+        }
+        case 'barco': {
+          for (const r of SA.refugiados.concat(SA.muelle)) {
+            if (r.tipo === 'nino' ? suerte(0.1) : suerte(0.5)) await llamar('pedirQuedarse', [r.id, elige([null, null, 'comida', 'dinero'])]);
+          }
+          await llamar('plazasBarco');
+          if (suerte(0.1 * caos)) await llamar('echar', [idAlAzar()]);
+          if (suerte(0.8)) await llamar('embarcar');
+          if (suerte(0.4)) await llamar('comprarDefensa', ['guardia']);
+          if (suerte(0.5)) await llamar('comprarDefensa', ['refuerzo']);
+          if (suerte(0.05)) await llamar('comprarDefensa', ['nada']);
+          for (let n = descuidada ? azar(4) : 2 + azar(10); n > 0; n--) {
+            const rec = descuidada || suerte(0.3 + 0.7 * caos) ? elige(Object.keys(C.barco.precios).concat('dinero')) : escaso(['combustible', 'comida', 'agua']);
+            await llamar('comprar', [rec, 1 + azar(4)]);
+          }
+          await llamar('zarpar');
+          break;
+        }
+        case 'dia': {
+          await llamar('personas');
+          for (let n = descuidada ? azar(5) : 2 + azar(3); n > 0; n--) {
+            const a = descuidada || suerte(0.4 + 0.6 * caos)
+              ? elige(['accionHablar', 'accionAgua', 'accionPescar', 'accionLampara', 'accionReparar', 'accionRebuscar'])
+              : (SA.agua <= SA.comida ? 'accionAgua' : 'accionPescar');
+            if (a === 'accionReparar') {
+              const e = suerte(0.1) ? 'tejado' : escaso(['vallas', 'puertas', 'torre']);
+              await llamar('motivoAccion', ['reparar', e]); await llamar(a, [e]);
+            } else if (a === 'accionLampara') { await llamar('motivoAccion', ['lampara']); await llamar(a); }
+            else await llamar(a, a === 'accionHablar' ? [idAlAzar()] : []);
+          }
+          const x = rng();
+          await llamar('nivelMaximo'); await llamar('fijarLuz', [x < pOscuro ? 0 : (x < 0.9 - 0.7 * caos ? SA.demanda : azar(5))]);
+          if (!suerte(caos)) await llamar('autoTareas');
+          for (const r of SA.refugiados.slice()) {
+            const ts = await llamar('tareasDe', [ref(r.id)], false);
+            if (ts.length && suerte(caos)) {
+              const t = elige(ts);
+              await llamar('tareaImposible', [ref(r.id), t]); await llamar('asignarTarea', [r.id, t]);
+              if (suerte(0.3)) { await llamar('textoRendimiento', [ref(r.id), t]); await llamar('rendimientoTarea', [ref(r.id), t]); await llamar('describirTarea', [t, ref(r.id)], false); }
+            }
+            if (suerte(0.03)) await llamar('asignarTarea', [r.id, elige(Object.keys(A.TAREAS))]);   // quizá no pueda hacerla
+            if (suerte(0.2)) { await llamar('notaDe', [ref(r.id)], false); await llamar('eficacia', [ref(r.id)], false); }
+            if (r.vendaje && suerte(0.3)) await llamar('examinar', [ref(r.id)]);
+            if (r.herido && suerte(0.4)) await llamar('curarConMedicina', [r.id]);
+            if (suerte(r.examen === 'mordedura' || r.cuarentena ? 0.3 : 0.05 * caos)) await llamar('ponerCuarentena', [r.id, !r.cuarentena]);
+          }
+          if (suerte(0.08 * caos)) await llamar('echar', [idAlAzar()]);
+          await llamar('prevision', [SA.luz]); await llamar('calcularDefensa', [null]); await llamar('colaDeTareas'); await llamar('avisosDeTareas'); await llamar('costeApagada');
+          await llamar('night');
+          break;
+        }
+        default:
+          fallo('(piloto)', 'fase desconocida', ser(SA.fase), ser(SB.fase));
+      }
+    }
+    if (!roto) { await llamar('puntuacion'); await llamar('resumenPartida', ['2026-12-01']); }   // tras una excepción, el estado de B ya no vale
+  } catch (e) {
+    if (!(e instanceof NoPortada)) throw e;
+    cubiertasHasta[e.nombre] = (cubiertasHasta[e.nombre] || 0) + 1;
+    return 0;
+  } finally {
+    if (inyectado) { A.usarRng(null); await godot({ op: 'usarRng', semilla: null }); }
+  }
+  const causa = roto ? 'excepción' : (SA.fin ? SA.fin.causa : 'sin acabar');
+  finales[causa] = (finales[causa] || 0) + 1;
+  for (const k in sucesos) sucesos[k] += SA.stats[k];
+  capituloMasAlto = Math.max(capituloMasAlto, SA.capitulo);
+  return SA.noches;
+}
+
+async function bloqueAzar() {
+  donde.bloque = 'A · partidas al azar paso a paso';
+  const antes = llamadas;
+  let noches = 0, masLarga = 0;
+  for (let semilla = 1; semilla <= SEMILLAS; semilla++) { const n = await partidaAlAzar(semilla); noches += n; masLarga = Math.max(masLarga, n); }
+  donde.semilla = donde.paso = donde.dia = null;
+  const aMedias = Object.keys(cubiertasHasta).length;
+  console.log(`A · ${SEMILLAS} partidas al azar: ${llamadas - antes} llamadas, ${noches} noches (la más larga, ${masLarga}), idénticas` + (aMedias ? ' hasta donde llega el port' : ''));
+  if (aMedias) console.log(`    cubiertas hasta: ${cuenta(cubiertasHasta)}`);
+  console.log(`    modos: ${cuenta(modos) || '(ninguno)'} · finales: ${cuenta(finales) || '(ninguno)'} · ${cuenta(sucesos)} · capítulo más alto ${capituloMasAlto}`);
+  console.log(`    eventos (${Object.keys(eventos).length} de ${A.EVENTS.length}): ` + cuenta(eventos));
+}
+
+/* ------------------------------ bloques B y D ----------------------------- */
+// Pendientes: se copian de tools/comparar.cjs del repo web cuando estén portadas simularPartida, runSim, el calendario
+// y runSimCampana. Las funciones sin estado se piden con {op: 'llamar', fn, args, conEstado: false, sinEstado: true};
+// CONFIG.horda.porDia se cambia en B con {op: 'config', ruta: 'horda.porDia', valor} y el día fabricado, con «fijar».
+
+(async () => {
+  const t0 = Date.now();
+  prepararGodot();
+  servidor = arrancarServidor();
+  console.log(`A = ${REFERENCIA}\nB = Godot (${GODOT})`);
+  await bloqueExportaciones();
+  await bloqueAzar();
+  console.log('Llamadas por función: ' + cuenta(cobertura));
+  const nunca = Object.keys(A).filter(k => typeof A[k] === 'function' && !cobertura[k] && FUERA_DE_LA_G0.indexOf(k) < 0);
+  if (nunca.length) console.log(`Sin llamada directa (${nunca.length}): ` + nunca.join(', '));
+  const aMedias = Object.keys(cubiertasHasta).length > 0;
+  console.log(`${aMedias ? 'Idénticos hasta donde llega el port' : 'Idénticos'}: ${llamadas} llamadas comparadas en ${((Date.now() - t0) / 1000).toFixed(1)} s.`);
+  salir(0);
+})().catch(e => {
+  console.error(e);
+  salir(2);
+});

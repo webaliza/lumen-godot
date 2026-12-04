@@ -1,0 +1,82 @@
+# LUMEN en Godot
+
+LUMEN — el faro. Juego de gestión por turnos. Este repositorio es el paso del juego web (TypeScript + Vite) a **Godot 4.7**.
+
+Ahora mismo está en la **fase G0**: portar el núcleo de reglas (`src/core` del repo web, v0.5.1) a GDScript **sin cambiar
+ninguna regla, cifra, texto ni tirada**, y demostrarlo partida a partida contra el núcleo web. Todavía no hay escenas ni
+interfaz: solo el núcleo y sus pruebas.
+
+## Qué hay
+
+| Ruta | Qué es |
+|---|---|
+| `project.godot` | El proyecto de Godot (sin escena principal todavía) |
+| `scripts/core/js.gd` | `Js`: lo que JavaScript hace distinto que GDScript (división, redondeo, ordenación estable, números en los textos…) |
+| `scripts/core/azar.gd` | `Azar`: el generador de la partida y sus tiradas (`azar.ts`) |
+| `scripts/core/lumen.gd` | `Lumen`: la fachada, con los mismos nombres que exporta `src/core/index.ts`; `Lumen.portadas()` dice cuáles están ya |
+| `referencia/lumen-core-web-final.cjs` | El núcleo web compilado (repo web, etiqueta `web-final`). Es la referencia: **no se toca nunca** |
+| `pruebas/pruebas.gd` | Pruebas propias: `Js` y `Azar` contra lo que da Node |
+| `pruebas/servidor_nucleo.gd` | El «servidor del núcleo»: Godot sin ventana que ejecuta lo que le pide el comparador |
+| `tools/esperados-js.cjs` | Escribe `pruebas/esperados-js.json`: los valores de JavaScript para las pruebas |
+| `tools/comparar-godot.cjs` | El comparador: núcleo web (A) frente al de Godot (B), llamada a llamada |
+| `docs/fallos-heredados.md` | Fallos del original que se conservan a propósito |
+
+## Qué hace falta
+
+- **Godot 4.7.2** (la versión de consola). Las herramientas leen su ruta de la variable de entorno `LUMEN_GODOT`; si no
+  está, usan `C:\Users\Francisco\Downloads\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64_console.exe`.
+- **Node 24** (solo para las herramientas de prueba; no hay dependencias que instalar).
+
+En los ejemplos, `godot` es esa ruta de Godot. Todo se ejecuta desde la raíz del repositorio y sin ventana (`--headless`).
+
+## Cómo se ejecutan las pruebas
+
+```
+node tools/esperados-js.cjs
+godot --headless --path . --import
+godot --headless --path . --script res://pruebas/pruebas.gd
+```
+
+1. `esperados-js.cjs` escribe `pruebas/esperados-js.json` (no está en git; sale igual cada vez).
+2. `--import` hace que Godot apunte las clases con nombre (`Js`, `Azar`, `Lumen`…) en su caché (`.godot/`, que tampoco está en
+   git). Hace falta la primera vez y cada vez que se añade o se mueve un script con `class_name`; si falta, Godot dice
+   `Identifier "Js" not declared in the current scope`.
+3. `pruebas.gd` escribe `OK (… comprobaciones)` y sale con 0; si algo no coincide, dice qué y sale con 1.
+
+## Cómo se ejecuta el comparador
+
+```
+node tools/comparar-godot.cjs [--semillas N] [--hasta-no-portada]
+```
+
+Juega partidas al azar con el núcleo web y, por cada llamada, le pide lo mismo al servidor del núcleo de Godot; compara lo
+devuelto y el estado entero de la partida. Sale con 0 si todo es idéntico, con 1 (y la primera diferencia) si no, y con 2 si
+no puede arrancar. Rehace él solo la caché de clases de Godot si hace falta.
+
+- `--semillas N`: cuántas partidas (por defecto, 200).
+- `--hasta-no-portada`: mientras el port no esté completo, una partida que pide una función que `Lumen` todavía no tiene se
+  deja ahí y cuenta como «cubierta hasta <esa función>», sin fallo. Sin la opción, eso es una diferencia.
+
+Mientras dure la G0, lo normal es:
+
+```
+node tools/comparar-godot.cjs --hasta-no-portada
+```
+
+## Reglas del port
+
+- Mismos nombres que en TypeScript (funciones, claves del estado y de `CONFIG`), aunque no sea el estilo de GDScript.
+- El estado de la partida es un `Dictionary` con las mismas claves, en el mismo orden y con los mismos valores.
+- No se reordena nada que cambie cuántas veces o en qué orden se tira del azar.
+- Las operaciones de la tabla de `scripts/core/js.gd` se hacen siempre con `Js`, nunca con las de Godot: ninguna `/` entre
+  dos enteros, ningún `round()`, ningún `sort_custom`, ningún `str()` de un número que vaya a un texto del juego.
+- `scripts/core/` no sabe nada de escenas ni de nodos: solo funciones `static`.
+
+## Dos cosas de Godot que conviene saber
+
+- **El registro en archivo está apagado** en `project.godot` (`debug/file_logging`): el servidor del núcleo escribe en la
+  salida estándar el estado entero de la partida en cada llamada, y Godot lo copiaría todo a `user://logs`. Cuando haya
+  juego (fase G1) se decide si se vuelve a encender.
+- **El lector de JSON de Godot no es exacto** con los números con decimales (se desvía en el último bit en uno de cada
+  diez). Por eso los valores de prueba y lo que el comparador manda al servidor llevan esos números como sus 8 bytes en
+  hexadecimal. De Godot hacia fuera no hay problema.
