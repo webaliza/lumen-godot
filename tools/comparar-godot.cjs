@@ -14,22 +14,27 @@
 //       portan), del mismo tipo, y los mismos datos (CONFIG, TAREAS… tal como los deja JSON: las funciones que llevan
 //       dentro EVENTS y EXPERIENCIAS se comparan al ejecutarse en los otros bloques). Y mulberry32 (4 semillas, 5
 //       tiradas de cada una).
-//   A · Partidas al azar paso a paso: tras cada llamada se comparan el valor devuelto y el estado entero. La mitad se
-//       juega en modo campaña y la otra mitad en el infinito.
+//   A · Partidas al azar paso a paso, enteras (hasta que acaban o hasta MAX_PASOS): tras cada llamada se comparan el
+//       valor devuelto y el estado entero. La mitad se juega en modo campaña y la otra mitad en el infinito. Al final
+//       dice cómo acaban (modos, finales, eventos…) con las mismas líneas que tools/comparar.cjs del repo web: con las
+//       mismas semillas tienen que salir iguales.
 //   R · Refugiados y partida, llamada a llamada (este bloque no está en el original): las funciones de refugiados.ts y
 //       partida.ts que exporta el núcleo, sobre una partida recién creada. El piloto del bloque A llama a casi todas,
 //       pero con la partida ya en marcha; a herir, sanar y morder no las llama nunca directamente.
-//       Al final de cada partida, lo del día del guardián que el piloto todavía no alcanza (empezarDia, costeApagada,
-//       accionReparar y accionLampara), con el estado puesto a mano («fijar»).
+//       Al final de cada partida, lo del día del guardián y de la noche a lo que el piloto no llama directamente
+//       (empezarDia, revisarTareas, resolverTareas) o llama poco (costeApagada, accionReparar, accionLampara), con el
+//       estado puesto a mano («fijar»).
 //   B · Simulaciones: pendiente de que se porten sus funciones (se copia de comparar.cjs).
 //   D · Calendario y campaña. De momento, el calendario: fecha, diaDelBarco y esFinDeAnio día a día durante dos años
 //       largos, y factorEstacion. El resto (runSimCampana, las partidas con la horda sin crecer y el día fabricado de
 //       cada estación) se copia de comparar.cjs cuando estén portadas sus funciones.
 //   El bloque C del original (migración de partidas antiguas) no existe aquí: en Godot no hay nada que migrar.
 //
-// --hasta-no-portada: mientras el port no esté completo, lo que Lumen todavía no tiene no cuenta como fallo: una
-// exportación sin portar se apunta en la lista de «sin portar», y una partida (o un bloque) que pide una función que
-// falta se deja ahí y cuenta como «cubierta hasta <esa función>». Sin la opción, todo eso son diferencias.
+// --hasta-no-portada: mientras el port no esté completo, lo que queda por portar de auto.ts (PENDIENTES, más abajo) no
+// cuenta como fallo: esas exportaciones se apuntan en la lista de «sin portar», y un bloque de los que las usan (el B y
+// el resto del D) que pide una que falta se deja ahí. Sin la opción, todo eso son diferencias. Y con ella o sin ella,
+// es una diferencia que falte cualquier otra cosa: los bloques 0 (los demás nombres), A, R y el calendario del D
+// tienen que estar enteros (desde la tarea 5 de la G0, las partidas del bloque A se juegan de principio a fin).
 // --espera S: segundos que se espera cada respuesta del servidor (por defecto, 30). Si una no llega, se dice a qué orden
 // no ha contestado y se sale con 2.
 //
@@ -234,7 +239,7 @@ function primeraDiferencia(a, b, ruta) {
 
 let llamadas = 0;                // llamadas comparadas en total
 const cobertura = {};            // cuántas veces se ha llamado directamente a cada función exportada
-const donde = { bloque: '', semilla: null, paso: null, dia: null };
+const donde = { bloque: '', semilla: null, paso: null, dia: null, perdona: false };   // perdona: ver noPortada
 /** Apunta una llamada comparada. */
 function contar(nombre) { llamadas++; cobertura[nombre] = (cobertura[nombre] || 0) + 1; }
 function cabeceraDeFallo(accion) {
@@ -266,12 +271,19 @@ const cuenta = o => Object.keys(o).sort().map(k => `${k} ${o[k]}`).join(', ');
 class NoPortada extends Error {
   constructor(nombre) { super(nombre); this.nombre = nombre; }
 }
-const cubiertasHasta = {};   // con --hasta-no-portada: en qué función se ha quedado cada partida
-/** B no tiene esa función: con --hasta-no-portada se deja ahí lo que se estuviera comparando; sin ella, es una diferencia. */
+// Lo único que --hasta-no-portada perdona desde la tarea 5 de la G0: lo que queda por portar de auto.ts (tarea 6). Son
+// las funciones de los bloques B y del resto del D; en los bloques 0 (cualquier otro nombre), A, R y el calendario del D
+// todo está portado, y que falte algo es una diferencia, con la opción o sin ella.
+const PENDIENTES = ['simularPartida', 'runSim', 'runSimCampana', 'nombreEstrategia'];
+/**
+ * B no tiene esa función. Solo se perdona con --hasta-no-portada, si la función es de las PENDIENTES y el bloque lo
+ * admite (donde.perdona: los bloques B y el resto del D): entonces se deja ahí lo que se estuviera comparando. En
+ * cualquier otro caso es una diferencia.
+ */
 function noPortada(accion, nombre) {
-  if (HASTA_NO_PORTADA) throw new NoPortada(nombre);
+  if (HASTA_NO_PORTADA && donde.perdona && PENDIENTES.indexOf(nombre) >= 0) throw new NoPortada(nombre);
   cabeceraDeFallo(accion);
-  console.log(`  «${nombre}» no está portada todavía en Godot (Lumen.portadas() no la trae). Con --hasta-no-portada no cuenta como fallo.`);
+  console.log(`  «${nombre}» no está portada en Godot (Lumen.portadas() no la trae). --hasta-no-portada solo perdona lo que queda de auto.ts (${PENDIENTES.join(', ')}), y solo en los bloques B y D.`);
   salir(1);
 }
 
@@ -281,9 +293,9 @@ async function bloqueExportaciones() {
   donde.bloque = '0 · exportaciones';
   const B = await godot({ op: 'exportaciones' });   // {nombres: {nombre: 'function' | 'object'}, datos: {nombre: valor}}
   const deLaWeb = Object.keys(A).filter(k => FUERA_DE_LA_G0.indexOf(k) < 0);
-  sinPortar = HASTA_NO_PORTADA ? deLaWeb.filter(k => !(k in B.nombres)) : [];
+  sinPortar = HASTA_NO_PORTADA ? deLaWeb.filter(k => !(k in B.nombres) && PENDIENTES.indexOf(k) >= 0) : [];
   // Los mismos nombres y del mismo tipo. Un nombre de más en Lumen es siempre una diferencia; uno de menos, también,
-  // salvo con --hasta-no-portada
+  // salvo, con --hasta-no-portada, los que quedan de auto.ts (PENDIENTES)
   const nombres = (lista, tipoDe) => lista.slice().sort().map(k => `${k}:${tipoDe(k)}`);
   iguales('nombres y tipos de las exportaciones (module.exports frente a Lumen.portadas())', 'exportaciones',
     ser(nombres(deLaWeb.filter(k => sinPortar.indexOf(k) < 0), k => typeof A[k])), ser(nombres(Object.keys(B.nombres), k => B.nombres[k])));
@@ -357,6 +369,7 @@ async function partidaAlAzar(semilla) {
   // Las semillas impares, en modo campaña; las pares, en el infinito
   const modo = semilla % 2 ? 'campana' : 'infinito';
 
+  donde.perdona = false;   // en este bloque todo tiene que estar portado
   try {
     if (inyectado) { A.usarRng(mulberry32(semilla)); await godot({ op: 'usarRng', semilla }); contar('usarRng'); }
     SA = A.newGame(semilla, modo);
@@ -447,10 +460,6 @@ async function partidaAlAzar(semilla) {
       }
     }
     if (!roto) { await llamar('puntuacion'); await llamar('resumenPartida', ['2026-12-01']); }   // tras una excepción, el estado de B ya no vale
-  } catch (e) {
-    if (!(e instanceof NoPortada)) throw e;
-    cubiertasHasta[e.nombre] = (cubiertasHasta[e.nombre] || 0) + 1;
-    return 0;
   } finally {
     if (inyectado) { A.usarRng(null); await godot({ op: 'usarRng', semilla: null }); }
   }
@@ -467,19 +476,17 @@ async function bloqueAzar() {
   let noches = 0, masLarga = 0;
   for (let semilla = 1; semilla <= SEMILLAS; semilla++) { const n = await partidaAlAzar(semilla); noches += n; masLarga = Math.max(masLarga, n); }
   donde.semilla = donde.paso = donde.dia = null;
-  const aMedias = Object.keys(cubiertasHasta).length;
-  console.log(`A · ${SEMILLAS} partidas al azar: ${llamadas - antes} llamadas, ${noches} noches (la más larga, ${masLarga}), idénticas` + (aMedias ? ' hasta donde llega el port' : ''));
-  if (aMedias) console.log(`    cubiertas hasta: ${cuenta(cubiertasHasta)}`);
+  console.log(`A · ${SEMILLAS} partidas al azar: ${llamadas - antes} llamadas, ${noches} noches (la más larga, ${masLarga}), idénticas`);
   console.log(`    modos: ${cuenta(modos) || '(ninguno)'} · finales: ${cuenta(finales) || '(ninguno)'} · ${cuenta(sucesos)} · capítulo más alto ${capituloMasAlto}`);
   console.log(`    eventos (${Object.keys(eventos).length} de ${A.EVENTS.length}): ` + cuenta(eventos));
 }
 
 /* ------------------------------- bloque R -------------------------------- */
-let refugiadosHasta = null;   // con --hasta-no-portada: la función en la que se ha quedado el bloque R, si le falta alguna
 async function bloqueRefugiados() {
   donde.bloque = 'R · refugiados y partida, llamada a llamada';
   const antes = llamadas, PARTIDAS = Math.min(SEMILLAS, 30);
   let SA = null;
+  donde.perdona = false;   // en este bloque todo tiene que estar portado
   /** Como el «llamar» del bloque A: la misma función en los dos núcleos, y se comparan lo devuelto y los dos estados. */
   async function llamar(nombre, lista, conEstado) {
     lista = lista || [];
@@ -502,7 +509,7 @@ async function bloqueRefugiados() {
     return f;
   };
   const TAREAS = Object.keys(A.TAREAS).concat('nada');
-  try {
+  {
     for (let semilla = 1; semilla <= PARTIDAS; semilla++) {
       donde.semilla = semilla;
       const modo = semilla % 2 ? 'campana' : 'infinito';
@@ -531,8 +538,8 @@ async function bloqueRefugiados() {
       if (semilla % 2) await llamar('ponerCuarentena', [id, false]);
       await llamar('echar', [999]); await llamar('echar', [id]); await llamar('echar', [id]);
       await llamar('personas'); await llamar('camasLibres'); await llamar('puntuacion'); await llamar('resumenPartida');
-      // Y lo del día del guardián que el piloto del bloque A todavía no alcanza (antes pide la previsión de la noche, que
-      // no está portada): con cosas rotas, para que reparar tenga qué hacer. El estado se pone en B con «fijar».
+      // Y lo del día del guardián a lo que el piloto del bloque A llama poco o no llama directamente: con cosas rotas,
+      // para que reparar tenga qué hacer. El estado se pone en B con «fijar».
       SA.vallas = 40 + semilla; SA.torre = 100 - (semilla % 3) * 10; SA.lampara = 96 - semilla * 3; SA.materiales = semilla % 7;
       SA.apagadasCapitulo = semilla % 5; SA.guardian.heridoDias = semilla % 3; SA.luz = 4;
       await godot({ op: 'fijar', estado: SA });
@@ -540,21 +547,25 @@ async function bloqueRefugiados() {
       await llamar('empezarDia'); await llamar('nivelMaximo');
       for (const e of ['vallas', 'torre', 'tejado', 'puertas']) await llamar('accionReparar', [e]);
       await llamar('accionLampara'); await llamar('accionLampara');
+      // Las dos de la noche a las que el piloto no llama directamente (van dentro de empezarDia y de night): con gente
+      // dentro, cada cual con su tarea, lo que haga falta para hacerlas y alguna que hoy no se puede
+      const dentro = A.newGame(semilla + 500, modo).refugiados.concat(A.newGame(semilla + 600, modo).refugiados, A.newGame(semilla + 700, modo).refugiados);
+      dentro.forEach((x, i) => { x.id = 50 + i; x.tarea = ['reparar', 'pescar', 'descansar', 'bayas', 'agua', 'rebuscar', 'defender'][(semilla + i * 3) % 7]; });
+      SA.refugiados = dentro; SA.dia = semilla * 13; SA.hoy.lluvia = semilla % 2 === 0; SA.vallas = semilla % 4 ? 70 : 100; SA.torre = 100; SA.puertas = 100;
+      await godot({ op: 'fijar', estado: SA });
+      await llamar('revisarTareas'); await llamar('resolverTareas'); await llamar('resolverTareas');
     }
-  } catch (e) {
-    if (!(e instanceof NoPortada)) throw e;
-    refugiadosHasta = e.nombre;
   }
   donde.semilla = null;
-  console.log(`R · refugiados y partida: ${llamadas - antes} llamadas sobre ${PARTIDAS} partidas recién creadas, ` + (refugiadosHasta ? `idénticas hasta donde llega el port\n    cubierto hasta: ${refugiadosHasta}` : 'idénticas'));
+  console.log(`R · refugiados y partida: ${llamadas - antes} llamadas sobre ${PARTIDAS} partidas recién creadas, idénticas`);
 }
 
 /* ------------------------------- bloque B -------------------------------- */
 // Pendiente: se copia de tools/comparar.cjs del repo web cuando estén portadas simularPartida y runSim. Las funciones
-// sin estado se piden con {op: 'llamar', fn, args, conEstado: false, sinEstado: true}.
+// sin estado se piden con {op: 'llamar', fn, args, conEstado: false, sinEstado: true}. Es uno de los dos sitios donde
+// --hasta-no-portada perdona lo que falta (donde.perdona = true, y se recoge el NoPortada que lanza noPortada).
 
 /* ------------------------------- bloque D -------------------------------- */
-let calendarioHasta = null;   // con --hasta-no-portada: la función en la que se ha quedado el bloque D, si le falta alguna
 async function bloqueCalendario() {
   donde.bloque = 'D · calendario y campaña';
   const antes = llamadas, K = A.CONFIG.calendario;
@@ -571,17 +582,14 @@ async function bloqueCalendario() {
     if (!excepcion) iguales(accion, 'valor devuelto', ser(sinUndefined(rA)), ser(rB.ret));
     return rA;
   };
-  try {
-    for (let dia = 0; dia <= K.diasPorAnio * 2 + K.diasPorSemana + 1; dia++) for (const f of ['fecha', 'diaDelBarco', 'esFinDeAnio']) await llamar(f, [dia]);
-    for (const e of Object.keys(A.CONFIG.estaciones)) for (const que of ['lluvia', 'agua', 'pesca', 'bayas']) await llamar('factorEstacion', [e, que]);
-  } catch (e) {
-    if (!(e instanceof NoPortada)) throw e;
-    calendarioHasta = e.nombre;
-  }
+  donde.perdona = false;   // el calendario tiene que estar portado entero
+  for (let dia = 0; dia <= K.diasPorAnio * 2 + K.diasPorSemana + 1; dia++) for (const f of ['fecha', 'diaDelBarco', 'esFinDeAnio']) await llamar(f, [dia]);
+  for (const e of Object.keys(A.CONFIG.estaciones)) for (const que of ['lluvia', 'agua', 'pesca', 'bayas']) await llamar('factorEstacion', [e, que]);
   // Pendiente (se copia de tools/comparar.cjs cuando estén portadas sus funciones): runSimCampana, simularPartida con la
   // horda sin crecer (CONFIG.horda.porDia se cambia en B con {op: 'config', ruta: 'horda.porDia', valor}) y un día
-  // fabricado de cada estación con su noche (el estado se pone en B con «fijar»).
-  console.log(`D · calendario: ${llamadas - antes} llamadas (fecha, diaDelBarco y esFinDeAnio de ${K.diasPorAnio * 2 + K.diasPorSemana + 2} días, y factorEstacion), ` + (calendarioHasta ? `idénticas hasta donde llega el port\n    cubierto hasta: ${calendarioHasta}` : 'idénticas'));
+  // fabricado de cada estación con su noche (el estado se pone en B con «fijar»). Esa parte, y el bloque B, son los que
+  // pueden pedir lo que queda de auto.ts: van con «donde.perdona = true» y recogen el NoPortada que lanza noPortada.
+  console.log(`D · calendario: ${llamadas - antes} llamadas (fecha, diaDelBarco y esFinDeAnio de ${K.diasPorAnio * 2 + K.diasPorSemana + 2} días, y factorEstacion), idénticas`);
 }
 
 (async () => {
@@ -596,7 +604,7 @@ async function bloqueCalendario() {
   console.log('Llamadas por función: ' + cuenta(cobertura));
   const nunca = Object.keys(A).filter(k => typeof A[k] === 'function' && !cobertura[k] && FUERA_DE_LA_G0.indexOf(k) < 0);
   if (nunca.length) console.log(`Sin llamada directa (${nunca.length}): ` + nunca.join(', '));
-  const aMedias = Object.keys(cubiertasHasta).length > 0 || sinPortar.length > 0 || refugiadosHasta !== null || calendarioHasta !== null;
+  const aMedias = sinPortar.length > 0;
   console.log(`${aMedias ? 'Idénticos hasta donde llega el port' : 'Idénticos'}: ${llamadas} llamadas comparadas en ${((Date.now() - t0) / 1000).toFixed(1)} s.`);
   salir(0);
 })().catch(e => {

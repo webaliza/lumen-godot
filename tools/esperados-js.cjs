@@ -27,9 +27,9 @@
 //               decir: { limite, pasos: [[día, texto, clase o null, ¿se pasa la clase?]…], registro, informe (los dos, como
 //               texto JSON), mudo: [lo mismo que un paso] } }
 //   eventos:    [[id, [sus claves, funciones incluidas]]…]   la lista EVENTS, en su orden
-// Y refugiados.ts, partida.ts, dia.ts y eventos.ts (con lo que estos dos usan de noche.ts y de barco.ts), también del
-// núcleo compilado, para probar scripts/core/refugiados.gd, partida.gd, dia.gd, eventos.gd, noche.gd y barco.gd (el
-// comparador, hasta que estén la noche y el barco, no pasa del primer día):
+// Y refugiados.ts, partida.ts, dia.ts, eventos.ts, noche.ts, barco.ts y autoTareas (de auto.ts), también del núcleo
+// compilado, para probar scripts/core/refugiados.gd, partida.gd, dia.gd, eventos.gd, noche.gd, barco.gd y auto.gd (el
+// comparador juega partidas enteras, pero no ve las funciones de dentro ni llega a todas las ramas):
 //   partida:    { nuevas: [[[semilla, modo o nada], el estado que da newGame, como texto JSON]…],
 //               sinNadie: lo mismo, con CONFIG.inicio.refugiadosAdultos a 0 (sin ninguna tirada: se ve cómo nace S.rng),
 //               escenarios: [{ nombre, nueva: [semilla, modo o nada], claves: [las del estado, en su orden],
@@ -193,8 +193,13 @@ const DE_DENTRO = ['CONFIG', 'NOMBRES', 'NINO', 'EXPERIENCIAS', 'TAREAS', 'RECUR
   'fijarLuz', 'puedeActuar', 'accionReparar', 'accionLampara', 'accionPescar', 'accionAgua', 'accionRebuscar', 'accionHablar', 'accionCurarGuardian',
   // eventos.ts
   'adultosDentro', 'candidatosFiebre', 'EVENTS', 'probEventoHostil', 'tirarEvento', 'elegirEvento', 'trasEvento',
-  // lo que dia.ts y eventos.ts usan de noche.ts y de barco.ts
-  'estructuraMasDebil', 'quienHace', 'tareaImposible', 'revisarTareas', 'llegaBarco'];
+  // noche.ts
+  'estructuraMasDebil', 'quienHace', 'tareaImposible', 'revisarTareas', 'defensores', 'defensaPasiva', 'defensaGuardia', 'valorDefensa', 'valorMunicion', 'calcularDefensa',
+  'prevision', 'colaDeTareas', 'avisosDeTareas', 'motivoAccion', 'resolverTareas', 'cenar', 'anotarNoche', 'night',
+  // barco.ts
+  'llegaBarco', 'probQuedarse', 'enElMuelle', 'plazasBarco', 'pedirQuedarse', 'embarcar', 'comprar', 'comprarDefensa', 'zarpar', 'siguienteBarco', 'vendraOtroBarco',
+  // auto.ts (de momento, solo lo que llama cada día el piloto del comparador)
+  'autoTareas'];
 // Tres funciones de refugiados.ts y una de dia.ts (accionCurarGuardian) no están en el núcleo compilado (solo las usa la
 // interfaz web, y al compilar el núcleo se quedan fuera): van aquí, copiadas tal cual de src/core (sin los tipos), y se
 // ejecutan con las tablas y las funciones del propio núcleo.
@@ -264,7 +269,7 @@ const partida = { nuevas: [], sinNadie: [], escenarios: [] };
 {
   // Las funciones que no reciben el estado como primer argumento
   const SIN_ESTADO = ['tipoDe', 'presentacion', 'pasadoDe', 'cambiarMoral', 'cambiarConfianza', 'eficacia', 'puedeTrabajar', 'tieneFiebre', 'exp', 'factorTarea', 'esExclusiva',
-    'tareasDe', 'describirTarea', 'notaDe', 'sanar', 'mayuscula', 'efectosEstacion'];
+    'tareasDe', 'describirTarea', 'notaDe', 'sanar', 'mayuscula', 'efectosEstacion', 'valorDefensa', 'valorMunicion', 'probQuedarse', 'siguienteBarco'];
   // Dos «funciones» de los pasos que no son del núcleo: llaman a las funciones que cada evento de EVENTS lleva dentro
   N.condicionesDeEventos = S => N.EVENTS.map(e => e.condicion(S));
   N.eventoFn = (S, id, fn, ...args) => N.EVENTS.find(e => e.id === id)[fn](S, ...args);
@@ -572,8 +577,8 @@ const partida = { nuevas: [], sinNadie: [], escenarios: [] };
   }
 
   /* ---------- dia.ts y eventos.ts, con lo que usan de noche.ts (revisarTareas) y de barco.ts (llegaBarco) ----------
-     El comparador no pasa todavía del primer día (para en la primera función de la noche o del barco), y hay ramas que
-     una partida corriente casi nunca pisa: aquí se llega a todas. Al final se comprueba que ha salido cada frase. */
+     Hay ramas que una partida corriente casi nunca pisa: aquí se llega a todas. Al final se comprueba que ha salido
+     cada frase. (Estos escenarios son de la tarea 4 de la G0, cuando el comparador no pasaba todavía del primer día.) */
   const primeroDelDia = partida.escenarios.length;
   // Una persona escrita a mano, con las claves de crearRefugiado en su orden: así un solo paso pone a todos los de dentro
   let idFicha = 100;
@@ -1151,6 +1156,363 @@ const partida = { nuevas: [], sinNadie: [], escenarios: [] };
     partida.delDia = { escenarios: partida.escenarios.length - primeroDelDia, pasos: partida.escenarios.slice(primeroDelDia).reduce((n, e) => n + e.pasos.length, 0), frases: FRASES.length,
       opciones: OPCIONES.map(o => `${o} ×${opcionesElegidas[o]}`).join(', ') };
   }
+
+  /* ---------- noche.ts, barco.ts y autoTareas (auto.ts) ----------
+     El comparador ya juega partidas enteras, pero ninguna de las suyas pasa de la semana 6 (todas en primavera) y hay
+     ramas que casi nunca pisa: aquí se llega a todas, una a una, con las tiradas puestas a mano donde hace falta. Al
+     final se comprueba que ha salido cada frase de noche.ts y de barco.ts. */
+  const primeroDeLaNoche = partida.escenarios.length;
+  const conExp = (nombre, exp, tarea, campos) => ficha(nombre, Object.assign({ exp, tarea }, campos));
+  const DIAS_ESTACION = [3, 95, 185, 275];   // un día de primavera, de verano, de otoño y de invierno
+  /** Pone en el estado lo que diga «cambios»: { 'hoy.lluvia': true, materiales: 3… }. Lo que ya está así no se toca (un paso menos). */
+  const pon = (E, cambios) => {
+    for (const k of Object.keys(cambios || {})) {
+      const ruta = k.split('.'); let ahora = E.S;
+      for (const x of ruta) ahora = ahora[x];
+      if (JSON.stringify(ahora) !== JSON.stringify(cambios[k])) E.poner(ruta, cambios[k]);
+    }
+  };
+  /** Pone a los de dentro y lo que haga falta, y llama a una función con las tiradas que se digan por delante. */
+  const con = (E, fn) => (dentro, cambios, tiradas) => {
+    if (dentro) E.poner(['refugiados'], dentro);
+    if (E.S.registro.length > 30) E.poner(['registro'], []);   // el registro no hace falta entero: así cada paso compara menos
+    pon(E, cambios);
+    E.rng(tiradas || [], semillaRng++); const ret = E.llamar(fn); E.rng(null);
+    return ret;
+  };
+
+  { // 18 · La defensa y la previsión
+    const E = escenario('noche · la defensa y la previsión', 101, 'infinito'), S = E.S;
+    E.poner(['fase'], 'dia');
+    const defensa = () => { E.llamar('defensores'); E.llamar('defensaPasiva'); E.llamar('defensaGuardia'); E.llamar('calcularDefensa', null); for (const n of [0, 1, 2, 3, 4]) E.llamar('prevision', n); };
+    E.poner(['refugiados'], []); defensa();
+    for (const [vallas, refuerzos] of [[0, 0], [50, 1], [99, 2], [100, 3], [120, 0], [37.5, 1]]) { E.poner(['vallas'], vallas); E.poner(['refuerzos'], refuerzos); E.llamar('defensaPasiva'); }
+    for (const [guardia, sinCenar] of [[true, false], [true, true], [false, true]]) { E.poner(['guardia'], guardia); E.poner(['hoy', 'guardiaSinCenar'], sinCenar); E.llamar('defensaGuardia'); E.llamar('calcularDefensa', null); }
+    E.poner(['guardia'], true); E.poner(['hoy', 'guardiaSinCenar'], false);
+    // Defensores: dos combatientes y dos sin oficio que empatan, uno con otra moral; y quien no cuenta (herido, aislada, niña, otra tarea)
+    E.poner(['refugiados'], [ficha('Ana'), conExp('Eva', 'combatiente', 'defender', { moral: 80 }), hombre('Leo'), hombre('Teo', { moral: 20 }), hombre('Blas', { herido: true }), ficha('Paz', { cuarentena: true }),
+      nino('Mar'), ficha('Sol', { tarea: 'pescar' }), conExp('Noa', 'combatiente', 'defender', { moral: 80 })]);
+    for (const r of S.refugiados) { E.llamar('valorDefensa', { ref: r.id }); E.llamar('valorMunicion', { ref: r.id }); }
+    E.poner(['notoriedad'], 7.3); E.poner(['dia'], 23); E.poner(['hoy', 'hordaExtra'], 5);
+    for (const municion of [0, 1, 4, 5, 6, 12, 13, 14, 26, 39, 40, 52, 65, 100]) { E.poner(['municion'], municion); defensa(); }
+    // La noche de verdad: dispara solo quien hace falta, por orden de puntería (los que empatan, por orden de cama)
+    for (const municion of [0, 3, 5, 9, 20, 100]) for (const horda of [0, 5, 14.5, 20, 25.25, 33, 60]) { E.poner(['municion'], municion); E.llamar('calcularDefensa', horda); }
+    E.cerrar();
+  }
+
+  { // 19 · La cola de tareas, los avisos del día y los motivos de las acciones
+    const E = escenario('noche · la cola, los avisos y los motivos', 102, 'campana'), S = E.S;
+    E.poner(['fase'], 'dia');
+    const TODAS = Object.keys(N.TAREAS);
+    // Cada tarea, dos veces y en desorden, más quien no tiene ninguna
+    E.poner(['refugiados'], TODAS.concat(TODAS.slice().reverse()).map((t, i) => ficha('P' + i, { tarea: t })).concat([nino('Mar'), ficha('Rara', { tarea: 'nada' })]));
+    E.llamar('colaDeTareas'); E.llamar('avisosDeTareas');
+    E.poner(['refugiados'], []); E.llamar('colaDeTareas'); E.llamar('avisosDeTareas');
+    const avisos = con(E, 'avisosDeTareas');
+    const mecanico = (n, c) => hombre(n, Object.assign({ exp: 'mecanico', tarea: 'lampara' }, c)), carpintera = (n, c) => ficha(n, Object.assign({ exp: 'carpintero', tarea: 'reforzar' }, c));
+    const cazador = (n, c) => hombre(n, Object.assign({ exp: 'cazador', tarea: 'cazar' }, c)), medica = (n, c) => ficha(n, Object.assign({ exp: 'medico', tarea: 'curar' }, c));
+    const rep = (n, c) => ficha(n, Object.assign({ tarea: 'reparar' }, c));
+    E.poner(['vallas'], 60); E.poner(['lampara'], 70);
+    // Materiales: quien se queda sin los suyos, con lo que gastan antes los demás; y con uno o dos que salen a rebuscar
+    for (const materiales of [0, 1, 2, 3, 7, 8, 9]) avisos([rep('Ana'), rep('Olga'), mecanico('Teo'), carpintera('Sol')], { materiales });
+    avisos([rep('Ana'), mecanico('Teo'), carpintera('Sol'), hombre('Íñigo', { tarea: 'rebuscar' })], { materiales: 1 });
+    avisos([rep('Ana'), mecanico('Teo'), carpintera('Sol'), hombre('Íñigo', { tarea: 'rebuscar' }), ficha('Paz', { tarea: 'rebuscar' })], { materiales: 1 });
+    avisos([rep('Ana'), rep('Olga'), rep('Paz'), carpintera('Sol')], { materiales: 8 });   // tres se gastan antes
+    // Cartuchos: los cazadores, uno detrás de otro, y después los defensores
+    for (const municion of [0, 4, 5, 14, 15, 16, 24, 25, 26, 100]) avisos([cazador('Leo'), cazador('Blas'), cazador('Hugo'), ficha('Eva'), hombre('Iván')], { municion, materiales: 8, luz: 2 });
+    for (const municion of [0, 3, 5, 12, 13]) avisos([ficha('Eva')], { municion });
+    avisos([ficha('Eva'), hombre('Iván'), hombre('Íñigo', { tarea: 'rebuscar' })], { municion: 0 });
+    for (const municion of [4, 5, 25, 26]) avisos([ficha('Eva'), hombre('Iván')], { municion });
+    avisos([cazador('Leo'), ficha('Eva'), hombre('Iván')], { municion: 30 });
+    avisos([cazador('Leo'), hombre('Íñigo', { tarea: 'rebuscar' })], { municion: 0 });   // sin cartuchos, pero alguien sale a por ellos
+    avisos([ficha('Eva'), hombre('Iván')], { municion: 0, luz: 0 });   // con la luz apagada no hay asalto: no se avisa
+    // Heridos sin atender habiendo quien sabe curar
+    E.poner(['luz'], 2); E.poner(['municion'], 100);
+    const sinCurar = c => medica('Ana', Object.assign({ tarea: 'pescar' }, c)), enfermero = c => hombre('Íñigo', Object.assign({ exp: 'enfermero', tarea: 'defender' }, c));
+    for (const dentro of [[sinCurar(), hombre('Teo', { herido: true })], [sinCurar(), ficha('Olga', { herido: true })], [sinCurar(), ficha('Olga', { herido: true }), ficha('Paz', { herido: true })],
+      [sinCurar(), ficha('Olga', { herido: true }), hombre('Teo', { herido: true })], [sinCurar(), enfermero(), hombre('Teo', { herido: true })], [medica('Ana'), enfermero(), hombre('Teo', { herido: true })],
+      [sinCurar(), enfermero({ tarea: 'curarse', herido: true })], [sinCurar(), enfermero({ tarea: 'curarse', herido: true, cuarentena: true })], [sinCurar({ tarea: 'curarse', herido: true }), hombre('Teo', { herido: true })],
+      [medica('Ana', { cuarentena: true }), hombre('Teo', { herido: true })], [sinCurar(), nino('Mar', { herido: true })], [sinCurar(), hombre('Teo', { herido: true, tarea: 'curarse' })]]) avisos(dentro);
+    // motivoAccion: lo que no existe, lo que ya está entero y lo que no se puede pagar
+    for (const [v, p, t, lampara, materiales] of [[100, 100, 100, 100, 8], [50, 99, 0, 99, 2], [50, 50, 50, 50, 1], [50, 50, 50, 50, 0], [100.5, 50, 50, 50, 0.5]]) {
+      pon(E, { vallas: v, puertas: p, torre: t, lampara, materiales });
+      for (const e of ['vallas', 'puertas', 'torre', 'tejado', '', null, 5]) E.llamar('motivoAccion', 'reparar', e);
+      E.llamar('motivoAccion', 'reparar'); E.llamar('motivoAccion', 'lampara'); E.llamar('motivoAccion', 'lampara', 'torre'); E.llamar('motivoAccion', 'pescar'); E.llamar('motivoAccion', null); E.llamar('motivoAccion', 3);
+    }
+    E.cerrar();
+  }
+
+  { // 20 · Las tareas al caer la noche, una a una
+    const E = escenario('noche · las tareas', 103, 'infinito'), S = E.S;
+    E.poner(['fase'], 'dia');
+    const tareas = con(E, 'resolverTareas');
+    // Lo que se recoge, en las cuatro estaciones, con lluvia y banco de peces y sin ellos; uno solo y varios
+    for (const dia of DIAS_ESTACION) for (const [lluvia, banco] of [[false, false], [true, true]]) {
+      const cambios = { dia, 'hoy.lluvia': lluvia, 'hoy.bancoPeces': banco };
+      tareas([conExp('Ana', 'pescador', 'pescar'), conExp('Olga', 'recolector', 'bayas'), ficha('Paz', { tarea: 'agua' })], cambios);
+      tareas([conExp('Ana', 'pescador', 'pescar'), hombre('Íñigo', { tarea: 'pescar', moral: 91 }), conExp('Olga', 'recolector', 'bayas'), hombre('Teo', { tarea: 'bayas' }), ficha('Paz', { tarea: 'agua' }),
+        hombre('Hugo', { tarea: 'agua', moral: 13 }), nino('Mar'), ficha('Sol', { tarea: 'defender' })], cambios);
+    }
+    pon(E, { dia: 3, 'hoy.lluvia': false, 'hoy.bancoPeces': false });
+    // Rebuscar: lo que se trae (materiales, cartuchos o carbón) y si se vuelve herido; el chatarrero no se arriesga
+    for (const que of [0.1, 0.4, 0.9]) for (const herida of [0.05, 0.9]) tareas([ficha('Ana', { tarea: 'rebuscar' }), conExp('Teo', 'chatarrero', 'rebuscar', { g: 'm' }), hombre('Leo', { tarea: 'rebuscar', moral: 0 })], null, [que, 0.5, herida, que, 0.99, 0.2, 0, herida]);
+    // Cazar: sin cartuchos, con pocos, con los justos y de sobra; con zarpazo y sin él
+    const cazador = (n, c) => hombre(n, Object.assign({ exp: 'cazador', tarea: 'cazar' }, c)), cazadora = (n, c) => ficha(n, Object.assign({ exp: 'cazador', tarea: 'cazar' }, c));
+    for (const municion of [0, 1, 4, 5, 9, 100]) for (const herida of [0.05, 0.9]) tareas([cazador('Leo'), cazadora('Eva', { moral: 100 })], { municion }, [0.99, 0.5, herida, 0.5, 0.5, 1 - herida]);
+    // Curar: primero quien lleva más días herido (los que empatan, por orden de cama); con media cura, a veces no basta
+    const medica = (n, c) => ficha(n, Object.assign({ exp: 'medico', tarea: 'curar' }, c)), herido = (n, dias, c) => hombre(n, Object.assign({ herido: true, diasHerido: dias }, c));
+    const HERIDOS = () => [herido('Teo', 1), herido('Blas', 2), ficha('Olga', { herido: true, diasHerido: 2 }), herido('Hugo', 0), nino('Mar', { herido: true, diasHerido: 1 })];
+    for (const moral of [100, 50, 0]) for (const x of [0.1, 0.9]) tareas([medica('Ana', { moral })].concat(HERIDOS()), null, [x]);
+    for (const moral of [100, 50]) for (const x of [0.1, 0.9]) tareas(HERIDOS().concat([hombre('Íñigo', { exp: 'enfermero', tarea: 'curar', moral })]), null, [x]);
+    tareas([ficha('Sin oficio', { tarea: 'curar' })].concat(HERIDOS()));              // quien no sabe (la tarea, puesta a mano): una cura
+    tareas([medica('Ana'), ficha('Paz')]);                                              // nadie a quien curar
+    tareas([medica('Ana'), ficha('Paz', { tarea: 'rebuscar' })], null, [0.1, 0.5, 0.05]);   // vuelve herida de tierra y se la cura esa misma noche
+    // Curarse: la médica siempre; el enfermero, la mitad de las veces; aislado, no; y quien no sabe, tampoco
+    for (const x of [0.1, 0.9]) tareas([medica('Ana', { tarea: 'curarse', herido: true, diasHerido: 1 }), hombre('Íñigo', { exp: 'enfermero', tarea: 'curarse', herido: true }), ficha('Eva', { exp: 'enfermero', tarea: 'curarse', herido: true }),
+      medica('Olga', { tarea: 'curarse', herido: true, cuarentena: true }), medica('Paz', { tarea: 'curarse' }), herido('Teo', 1, { tarea: 'curarse' })], null, [0.5, x, x]);
+    // Reparar: lo más dañado; el carpintero trabaja con oficio; sin materiales o sin nada roto, no
+    const carpintero = (n, c) => hombre(n, Object.assign({ exp: 'carpintero', tarea: 'reparar' }, c));
+    for (const [v, p, t, materiales] of [[100, 100, 100, 5], [50, 60, 70, 0], [50, 60, 70, 1], [50, 60, 70, 5], [70, 60, 50, 5], [70, 50, 50, 5], [99, 100, 100, 5], [80, 70, 95, 2.5]]) tareas([ficha('Ana', { tarea: 'reparar' }), carpintero('Teo'), ficha('Paz', { tarea: 'reparar', moral: 3 })], { vallas: v, puertas: p, torre: t, materiales });
+    // Reforzar y la lámpara
+    const carpintera = (n, c) => ficha(n, Object.assign({ exp: 'carpintero', tarea: 'reforzar' }, c)), mecanico = (n, c) => hombre(n, Object.assign({ exp: 'mecanico', tarea: 'lampara' }, c));
+    for (const [refuerzos, materiales, lampara] of [[3, 20, 100], [4, 20, 95], [0, 5, 50], [0, 6, 50], [1, 7, 50], [2, 13, 0], [0, 0, 50], [0, 0.5, 50]]) tareas([carpintera('Sol'), mecanico('Teo'), carpintera('Olga', { moral: 80 }), mecanico('Hugo', { moral: 10 })], { refuerzos, materiales, lampara });
+    // Cocinar (el primero; el segundo no hace falta; sin comida, no), animar y descansar
+    const cocinero = (n, c) => hombre(n, Object.assign({ exp: 'cocinero', tarea: 'cocinar' }, c)), comica = (n, c) => ficha(n, Object.assign({ exp: 'comico', tarea: 'animar' }, c));
+    for (const comida of [10, 0, -1, 0.5]) tareas([cocinero('Hugo'), cocinero('Blas'), comica('Rosa'), comica('Olga', { moral: 0 }), ficha('Paz', { tarea: 'descansar' })], { comida });
+    tareas([cocinero('Hugo'), conExp('Ana', 'pescador', 'pescar')], { comida: 0 });   // sin comida, pero con lo pescado hoy ya hay qué echar a la olla
+    tareas([ficha('Paz', { tarea: 'descansar', moral: 95 }), hombre('Teo', { tarea: 'descansar' }), nino('Mar')]);
+    tareas([ficha('Paz', { tarea: 'descansar' }), hombre('Teo', { tarea: 'descansar' }), hombre('Leo', { tarea: 'descansar' })]);
+    // Quien no puede trabajar no hace su tarea; y las tareas que no existen
+    tareas([ficha('Ana', { tarea: 'pescar', herido: true }), ficha('Paz', { tarea: 'rebuscar', cuarentena: true }), nino('Mar', { tarea: 'agua' }), ficha('Rara', { tarea: 'nada' }), ficha('Sin', { tarea: null }), ficha('Eva')]);
+    tareas([]);
+    E.cerrar();
+  }
+
+  { // 21 · La cena
+    const E = escenario('noche · la cena', 104, 'campana'), S = E.S;
+    E.poner(['fase'], 'dia');
+    const cena = con(E, 'cenar'), sentados = () => [ficha('Ana'), nino('Mar'), hombre('Teo'), nino('Luz'), ficha('Olga')];
+    const deNuevo = () => pon(E, { fin: null, fase: 'dia', 'guardian.sinComer': 0, 'guardian.sinBeber': 0, 'hoy.guardiaSinCenar': false });
+    for (const [comida, agua] of [[15, 15], [6, 6], [5, 6], [6, 5], [4, 3], [3, 4], [2, 2], [1, 1], [1.5, 2.5], [0.5, 0.5]]) { deNuevo(); cena(sentados(), { comida, agua, guardia: false }); }
+    // Con el cocinero, la despensa cunde: un cuarto más de lo que se va a servir, redondeado al azar
+    for (const comida of [15, 6, 3, 2, 0.5]) for (const x of [0.1, 0.9]) { deNuevo(); cena(sentados(), { comida, agua: 15, 'hoy.cocina': true }, [x]); }
+    E.poner(['hoy', 'cocina'], false);
+    // El guardia a sueldo: cena después que tú y antes que los de dentro; sin su ración, esta noche no defiende
+    for (const [comida, agua] of [[15, 15], [1, 15], [15, 1], [1, 1], [2, 2], [0, 0]]) { deNuevo(); cena(sentados(), { comida, agua, guardia: true }); }
+    // Sin comer: al tercer día, se acabó; sin beber, al segundo
+    deNuevo(); for (let i = 0; i < 3; i++) cena([ficha('Ana')], { comida: 0, agua: 15, guardia: false });
+    deNuevo(); for (let i = 0; i < 2; i++) cena([ficha('Ana')], { comida: 15, agua: 0 });
+    deNuevo(); for (let i = 0; i < 3; i++) cena([], { comida: 0, agua: i ? 0 : 1 });   // las dos cosas la misma noche: cuenta el hambre
+    deNuevo(); cena([], { comida: 0, agua: 0 }); cena([], { comida: 1, agua: 1 }); cena([], { comida: 0, agua: 0 });   // comer pone la cuenta a cero
+    E.cerrar();
+  }
+
+  { // 22 · La noche entera
+    const E = escenario('noche · la noche entera', 105, 'campana'), S = E.S;
+    const caer = con(E, 'night');
+    const quietos = (...mas) => [ficha('Ana', { tarea: 'descansar', moral: 100 }), hombre('Teo', { tarea: 'descansar', moral: 100 })].concat(mas);
+    const BASE = { fin: null, fase: 'dia', despedido: false, reputacion: 50, dia: 10, luz: 2, demanda: 2, combustible: 20, comida: 50, agua: 50, municion: 100, materiales: 8, vallas: 100, puertas: 100, torre: 100, lampara: 100,
+      notoriedad: 0, refuerzos: 0, guardia: false, apagadasCapitulo: 0, muelle: [], diario: [], 'hoy.radio': false, 'hoy.hordaExtra': 0, 'hoy.guardiaSinCenar': false, 'guardian.sinComer': 0, 'guardian.sinBeber': 0 };
+    const noche = (dentro, cambios, tiradas) => caer(dentro, Object.assign({}, BASE, cambios), tiradas);
+    // Cuando no toca: sin haber empezado el día, o con la partida acabada
+    E.llamar('night'); noche(quietos(), { fase: 'noche' }); noche(quietos(), { fin: { causa: 'hambre', dias: 3, adultos: 0, ninos: 0, puntos: 3 } });
+    // A oscuras: las tres frases, la primera noche y las siguientes, y cuando no hay con qué encender
+    for (const dia of [10, 11, 12]) noche(quietos(), { dia, luz: 0 });
+    for (const apagadasCapitulo of [1, 2, 5]) noche(quietos(), { luz: 0, apagadasCapitulo });
+    noche(quietos(), { luz: 3, lampara: 0 }); noche(quietos(), { luz: 3, combustible: 0 }); noche(quietos(), { luz: 4, combustible: 2, lampara: 40 });
+    for (const luz of [0, 1, 3]) noche(quietos(), { luz, notoriedad: 12.5 });   // a oscuras, la notoriedad se enfría más deprisa
+    // La luz y la demanda, con la radio y sin ella; el pago y la reputación
+    for (const radio of [false, true]) for (const [luz, demanda] of [[1, 1], [2, 1], [4, 4], [4, 3], [1, 2], [3, 4], [2, 4], [1, 4]]) noche(quietos(), { luz, demanda, 'hoy.radio': radio });
+    // El mecánico (aunque esté herido o no trabaje en la lámpara) la gasta la mitad
+    for (const luz of [1, 3, 4]) noche(quietos(conExp('Hugo', 'mecanico', 'descansar', { herido: luz === 3 })), { luz, lampara: 60.5 });
+    // El asalto sin daños: con gente abajo o sin ella, con vallas o sin ellas; los cartuchos que se gastan
+    const defensora = (n, c) => ficha(n, Object.assign({ tarea: 'defender', moral: 100 }, c));
+    for (const dia of [10, 11, 12]) for (const vallas of [100, 0]) {
+      noche([defensora('Eva'), defensora('Paz')], { dia, vallas, refuerzos: 3 }); noche(quietos(), { dia, vallas, refuerzos: 3 }); noche(quietos(), { dia, vallas, refuerzos: 3, guardia: true });
+    }
+    for (const municion of [0, 1, 3, 5, 100]) noche([defensora('Eva'), defensora('Paz')], { municion, 'hoy.hordaExtra': 6 }, [0.5, 0.5, 0.5]);
+    // El asalto con daños: vallas, puertas y torre, por ese orden; y si las puertas caen, entran
+    for (const [vallas, puertas, torre, extra] of [[100, 100, 100, 6], [10, 100, 100, 6], [10, 10, 100, 8], [0, 30, 100, 3], [0, 0, 100, 3], [5, 5, 100, 4], [0, 100, 100, 30], [100, 0, 100, 3]])
+      for (const heridas of [[0.9, 0.9, 0.9, 0.9], [0.1, 0.9, 0.9, 0.9], [0.9, 0.1, 0.9, 0.9], [0.1, 0.9, 0.1, 0.9], [0.1, 0.1, 0.1, 0.1], [0.1, 0.1, 0.9, 0.9]])
+        noche(quietos(ficha('Olga', { tarea: 'descansar' }), hombre('Blas', { tarea: 'descansar', herido: true })), { vallas, puertas, torre, 'hoy.hordaExtra': extra }, [0.5].concat(heridas));
+    // La torre cae: se acabó
+    noche(quietos(), { vallas: 0, puertas: 0, torre: 3, 'hoy.hordaExtra': 4 }, [0.5, 0.9, 0.9]);
+    noche([defensora('Eva')], { vallas: 20, puertas: 20, torre: 20, 'hoy.hordaExtra': 40, municion: 3 }, [0.99, 0.5, 0.1]);
+    // El reloj de los mordidos (también en el muelle), el despido y la voz de la radio
+    noche(quietos(hombre('Blas', { mordido: true, turnos: 2, tarea: 'descansar' }), ficha('Sana', { turnos: 2, tarea: 'descansar' })), { muelle: [ficha('Olga', { mordido: true, turnos: 1 }), hombre('Íñigo')] });
+    noche(quietos(), { luz: 0, reputacion: 20 }); noche(quietos(), { luz: 0, reputacion: 21 }); noche(quietos(), { luz: 1, demanda: 3, reputacion: 6 }); noche(quietos(), { reputacion: 99 });
+    // El final del año: el contrato cumplido o, si esa noche te despiden, el despido; en el infinito no acaba nada
+    // (con la horda sin crecer, para que el día 365 no se lleve la torre por delante; y una vez con ella como es)
+    noche(quietos(), { dia: 365 });
+    E.config(['horda', 'porDia'], 0);
+    noche(quietos(), { dia: 365 }); noche(quietos(), { dia: 365, luz: 0, reputacion: 10 }); noche(quietos(), { dia: 365, luz: 1, demanda: 3, reputacion: 6 }); noche(quietos(), { dia: 364 }); noche(quietos(), { dia: 730 });
+    E.poner(['modo'], 'infinito'); noche(quietos(), { dia: 365 }); noche(quietos(), { dia: 365, luz: 0, reputacion: 10 }); E.poner(['modo'], 'campana');
+    E.restaurar();
+    // Morir en la cena: la noche se apunta sin luz y no hay asalto
+    noche(quietos(), { comida: 0, 'guardian.sinComer': 2 }); noche(quietos(), { agua: 0, 'guardian.sinBeber': 1, comida: 2.5, dinero: 12.5 });
+    // Y una noche con de todo: tareas, cocina, guardia, cifras con decimales
+    noche([conExp('Ana', 'pescador', 'pescar'), conExp('Hugo', 'cocinero', 'cocinar', { g: 'm' }), defensora('Eva'), conExp('Noa', 'combatiente', 'defender'), ficha('Paz', { tarea: 'rebuscar' }), nino('Mar')],
+      { guardia: true, notoriedad: 6.27, 'hoy.hordaExtra': 5, comida: 7.5, lampara: 77.5, vallas: 55, 'hoy.radio': true, luz: 4, demanda: 3 });
+    E.cerrar();
+  }
+
+  { // 23 · El barco: quién se queda, embarcar, la tienda, la defensa y zarpar
+    const E = escenario('barco · quedarse, embarcar, comprar y zarpar', 106, 'campana'), S = E.S;
+    /** Fondea el barco con esa gente dentro y en el muelle. */
+    const fondear = (dentro, muelle, cambios) => { pon(E, Object.assign({ refugiados: dentro, muelle: muelle || [], barco: null, fase: 'evento', guardia: false, cobroPendiente: 90 }, cambios)); E.llamar('llegaBarco'); };
+    const pedir = (id, oferta, x) => { E.rng([x === undefined ? 0.5 : x], semillaRng++); const r = oferta === undefined ? E.llamar('pedirQuedarse', id) : E.llamar('pedirQuedarse', id, oferta); E.rng(null); return r; };
+    // Las cuentas sueltas
+    E.poner(['refugiados'], [ficha('Ana', { moral: 0, confianza: 0 }), ficha('Eva', { moral: 100, confianza: 100 }), ficha('Paz', { moral: 100, confianza: 90 }), ficha('Sol', { moral: 37, confianza: 12.5 })]);
+    for (const r of S.refugiados) for (const oferta of [false, true]) E.llamar('probQuedarse', { ref: r.id }, oferta);
+    for (const hoy of [0, 1, 6, 7, 8, 9, 13, 14, 357, 358, 363, 364, 365, 366, 372, 729, 730, 731]) E.llamar('siguienteBarco', hoy);
+    E.llamar('plazasBarco'); E.llamar('pedirQuedarse', S.refugiados[0].id); E.llamar('embarcar'); E.llamar('comprar', 'comida', 1); E.llamar('comprarDefensa', 'guardia'); E.llamar('zarpar');   // sin barco: nada
+    for (const modo of ['campana', 'infinito']) for (const [dia, barcoDia] of [[5, 7], [362, 364], [364, 365], [365, 365], [365, 372], [366, 371]]) { pon(E, { modo, dia, barcoDia }); E.llamar('vendraOtroBarco'); }
+    pon(E, { modo: 'campana', dia: 7, barcoDia: 7, comida: 15, dinero: 100 });
+    // Pedir que se queden: los del faro y los del muelle, con oferta y sin ella, y todos los «no»
+    fondear([ficha('Ana'), hombre('Teo'), ficha('Eva'), nino('Mar'), hombre('Leo'), ficha('Paz')], [ficha('Olga'), hombre('Íñigo'), nino('Luz'), hombre('Blas')]);
+    const [ana, teo, eva, mar, leo, paz] = S.refugiados.map(r => r.id), [olga, inigo, luz, blas] = S.muelle.map(r => r.id);
+    for (const id of [ana, olga, 999, null, 'Ana']) E.llamar('enElMuelle', id);
+    E.llamar('plazasBarco'); E.llamar('pedirQuedarse', 999); E.llamar('pedirQuedarse', null); E.llamar('pedirQuedarse', mar); E.llamar('pedirQuedarse', luz, 'comida');
+    pedir(ana, undefined, 0.01); pedir(ana, undefined, 0.01); pedir(teo, null, 0.99); pedir(olga, null, 0.01); pedir(inigo, undefined, 0.99); E.llamar('plazasBarco');
+    E.poner(['comida'], 2); pedir(eva, 'comida', 0.01); E.poner(['comida'], 3); pedir(eva, 'comida', 0.01);
+    E.poner(['dinero'], 49); pedir(leo, 'dinero', 0.01); E.poner(['dinero'], 50); pedir(leo, 'dinero', 0.99);
+    pedir(paz, 'otra cosa', 0.69); pedir(blas, 'dinero', 0.69); E.llamar('plazasBarco');
+    // Embarcar: pasaje y reputación; los del muelle que se quedan pasan dentro; después ya no se puede pedir ni embarcar
+    E.rng([], semillaRng++); E.llamar('embarcar'); E.rng(null); E.llamar('embarcar'); E.llamar('pedirQuedarse', eva); E.llamar('plazasBarco');
+    // Sin camas: con seis que se quedan no se puede pedir a nadie más
+    fondear([ficha('A1'), ficha('A2'), ficha('A3'), ficha('A4'), ficha('A5'), ficha('A6')], [hombre('Blas'), hombre('Hugo')]);
+    for (const r of S.refugiados.slice(0, 5)) pedir(r.id, null, 0); E.llamar('plazasBarco'); pedir(S.muelle[0].id, null, 0); E.llamar('plazasBarco'); pedir(S.muelle[1].id, null, 0); pedir(S.refugiados[5].id, null, 0);
+    E.rng([], semillaRng++); E.llamar('embarcar'); E.rng(null);
+    // Mordidos a bordo: a veces el barco se da cuenta
+    for (const tiradas of [[0.1, 0.9], [0.9, 0.9], [0.1, 0.1]]) {
+      fondear([ficha('Ana', { mordido: true, turnos: 2 }), nino('Mar'), hombre('Teo')], [hombre('Blas', { mordido: true, turnos: 1 }), nino('Luz')], { reputacion: 40 });
+      E.rng(tiradas, semillaRng++); E.llamar('embarcar'); E.rng(null);
+    }
+    fondear([], []); E.llamar('embarcar');                       // nadie sube
+    fondear([ficha('Ana')], []); pedir(S.refugiados[0].id, null, 0); E.llamar('embarcar');   // la única que había se queda
+    // La tienda: cada cosa, de una en una y de varias; lo que no se vende; sin dinero
+    E.poner(['dinero'], 1000);
+    for (const recurso of RECURSOS.concat('dinero', 'reputacion', '', null)) { E.llamar('comprar', recurso); E.llamar('comprar', recurso, 3); }
+    for (const n of [0, 1, 2, 2.5, null]) E.llamar('comprar', 'municion', n);
+    E.llamar('comprar', 'comida', -2);                           // fallo heredado: comprar «menos dos» es vender
+    for (const dinero of [0, 19, 20, 59, 60]) { E.poner(['dinero'], dinero); E.llamar('comprar', 'comida', 1); E.llamar('comprar', 'comida', 3); }
+    // La defensa: refuerzos hasta el máximo y un guardia (solo uno); lo que dice del guardia depende de si vendrá otro barco
+    for (const dinero of [249, 1000]) { E.poner(['dinero'], dinero); for (let i = 0; i < 4; i++) E.llamar('comprarDefensa', 'refuerzo'); }
+    for (const cual of ['nada', '', null, 7]) E.llamar('comprarDefensa', cual);
+    E.poner(['dinero'], 299); E.llamar('comprarDefensa', 'guardia'); E.poner(['dinero'], 300); E.llamar('comprarDefensa', 'guardia'); E.poner(['dinero'], 300); E.llamar('comprarDefensa', 'guardia');
+    for (const [modo, dia] of [['campana', 364], ['campana', 365], ['infinito', 365]]) { pon(E, { guardia: false, dinero: 300, modo, dia }); E.llamar('comprarDefensa', 'guardia'); }
+    // Zarpar: embarca si no se había hecho; cuándo vuelve
+    for (const [modo, dia] of [['campana', 7], ['campana', 9], ['campana', 364], ['campana', 365], ['infinito', 365], ['infinito', 372]]) {
+      fondear([ficha('Ana'), hombre('Teo', { tarea: 'reparar' })], [nino('Luz')], { modo, dia, barcoDia: dia, retrasos: dia === 9 ? 2 : 0 });
+      if (dia === 9) { pedir(S.refugiados[0].id, null, 0); E.llamar('embarcar'); }
+      E.rng([], semillaRng++); E.llamar('zarpar'); E.rng(null); E.llamar('zarpar');
+    }
+    E.cerrar();
+  }
+
+  { // 24 · El reparto de tareas del autojugador
+    const E = escenario('auto · el reparto de tareas', 107, 'infinito'), S = E.S;
+    E.poner(['fase'], 'dia');
+    const repartir = con(E, 'autoTareas');
+    const todos = () => EXPS.map((x, i) => ficha('P' + i, { exp: x, g: i % 2 ? 'm' : 'f', moral: 40 + i * 4 }));
+    for (const dia of DIAS_ESTACION) for (const [lluvia, banco] of [[false, false], [true, true]]) repartir(todos().concat([nino('Mar')]), { dia, 'hoy.lluvia': lluvia, 'hoy.bancoPeces': banco, luz: 2 });
+    E.poner(['dia'], 3);
+    // Heridos: cura la médica antes que el enfermero; si no hay quien sepa, nadie
+    const medica = c => ficha('Ana', Object.assign({ exp: 'medico' }, c)), enfermero = c => hombre('Íñigo', Object.assign({ exp: 'enfermero' }, c)), herido = () => hombre('Teo', { herido: true });
+    for (const dentro of [[enfermero(), medica(), herido()], [enfermero(), medica({ herido: true }), herido()], [enfermero({ cuarentena: true }), herido(), ficha('Paz')], [enfermero(), hombre('Leo', { exp: 'enfermero' }), herido()]]) repartir(dentro);
+    // Defender: hasta cubrir la previsión, combatientes primero y especialistas los últimos (los que empatan, por orden de cama)
+    for (const [notoriedad, extra, luz, municion] of [[0, 0, 0, 100], [10, 0, 2, 100], [20, 5, 4, 100], [40, 5, 4, 100], [20, 5, 4, 0], [20, 5, 3, 9], [300, 0, 1, 100]]) repartir(todos().concat([ficha('Eva'), hombre('Leo', { moral: 90 }), conExp('Noa', 'combatiente', 'pescar')]), { notoriedad, 'hoy.hordaExtra': extra, luz, municion });
+    pon(E, { notoriedad: 0, 'hoy.hordaExtra': 0, luz: 1, municion: 100 });
+    // El resto: agua si falta, reparar si hace falta y hay con qué, descansar con la moral baja, y cada oficio con lo suyo
+    for (const [agua, vallas, materiales, lampara, municion, refuerzos, guardia] of [[0, 100, 8, 100, 100, 0, false], [30, 80, 8, 70, 100, 0, false], [30, 80, 0, 70, 30, 0, false], [30, 80, 1, 70, 31, 3, true], [5, 91, 6, 79, 40.5, 2, false],
+      [30, 92, 7, 80, 41, 2, false], [13, 50, 2, 10, 0, 0, true],
+      // el agua justa para dos días (17 personas, 18 con el guardia): nadie va a por ella; con medio cubo menos, sí
+      [34, 100, 8, 100, 100, 0, false], [33.5, 100, 8, 100, 100, 0, false], [36, 100, 8, 100, 100, 0, true], [35, 100, 8, 100, 100, 0, true]]) repartir(todos().concat([ficha('Eva', { moral: 29 }), hombre('Leo', { moral: 30 }), hombre('Blas'), ficha('Paz')]), { agua, vallas, materiales, lampara, municion, refuerzos, guardia });
+    for (const dentro of [[], [nino('Mar')], [conExp('Hugo', 'cocinero', 'defender')], [conExp('Hugo', 'cocinero', 'defender'), ficha('Ana')], [conExp('Hugo', 'cocinero', 'defender'), ficha('Ana'), ficha('Paz')],
+      [conExp('Hugo', 'cocinero', 'defender'), conExp('Rosa', 'cocinero', 'defender'), ficha('Ana'), ficha('Paz')]]) repartir(dentro, { guardia: false, agua: 30 });
+    // Y con lo que salga
+    for (let i = 0; i < 40; i++) {
+      const dentro = []; for (let n = entero(0, 7); n > 0; n--) dentro.push(ficha('Q' + n, { exp: elige(EXPS), g: elige(['f', 'm']), moral: entero(0, 100), herido: suerte(0.15), cuarentena: suerte(0.1) }));
+      if (suerte(0.3)) dentro.push(nino('Mar'));
+      repartir(dentro, { dia: entero(1, 400), luz: entero(0, 4), notoriedad: entero(0, 300) / 10, agua: entero(0, 20), comida: entero(0, 20), materiales: entero(0, 9), municion: entero(0, 60), lampara: entero(40, 100),
+        vallas: entero(60, 100), puertas: entero(80, 100), refuerzos: entero(0, 3), guardia: suerte(0.3), 'hoy.lluvia': suerte(0.3), 'hoy.bancoPeces': suerte(0.3), 'hoy.hordaExtra': suerte(0.2) ? 5 : 0 });
+    }
+    E.cerrar();
+  }
+
+  // 25 · Partidas enteras en las cuatro estaciones y hasta el final del año: lo que el comparador no alcanza. Con la horda
+  // sin crecer (CONFIG.horda.porDia = 0) para que duren, y empezando poco antes de cada cambio de estación.
+  for (const [g, diaInicial] of [[0, 86], [1, 177], [2, 268], [3, 351]]) {
+    const E = escenario(`noche · días y noches seguidos ${g + 1}`, entero(1, 4000000000), g % 3 ? 'infinito' : 'campana'), S = E.S;
+    E.config(['horda', 'porDia'], 0);
+    pon(E, { dia: diaInicial, barcoDia: N.diaDelBarco(diaInicial + 1), capitulo: 1, comida: 40, agua: 40, combustible: 40 });
+    for (let pasos = 0; pasos < 200 && !S.fin && S.dia < diaInicial + 16; pasos++) {
+      switch (S.fase) {
+        case 'inicio': case 'noche': E.llamar('morning'); break;
+        case 'parte': E.llamar('continuarParte'); break;
+        case 'llegadas': E.llamar('resolverLlegada', S.muelle.length < 2 && (S.dia >= S.barcoDia || S.refugiados.length < 6)); break;
+        case 'evento': { const ops = S.evento.opciones; E.llamar('elegirEvento', ops.findIndex(o => !o.off)); break; }
+        case 'barco':
+          for (const r of S.refugiados.concat(S.muelle)) if (r.tipo !== 'nino' && suerte(0.6)) E.llamar('pedirQuedarse', r.id, elige([null, 'comida', 'dinero']));
+          E.llamar('plazasBarco'); if (suerte(0.7)) E.llamar('embarcar');
+          E.llamar('comprarDefensa', elige(['guardia', 'refuerzo'])); for (const rec of ['combustible', 'comida', 'agua', elige(RECURSOS)]) E.llamar('comprar', rec, entero(1, 3));
+          E.llamar('zarpar'); break;
+        case 'dia':
+          E.llamar(S.agua <= S.comida ? 'accionAgua' : 'accionPescar'); E.llamar('fijarLuz', suerte(0.15) && g < 3 ? 0 : S.demanda);   // la última partida no apaga: tiene que cumplir el contrato
+          if (suerte(0.8)) E.llamar('autoTareas'); else for (const r of S.refugiados) { const ts = N.tareasDe(r); if (ts.length) E.llamar('asignarTarea', r.id, elige(ts)); }
+          E.llamar('avisosDeTareas'); E.llamar('prevision', S.luz); E.llamar('night'); break;
+        default: pasos = 1000;
+      }
+    }
+    E.cerrar();
+  }
+
+  // Lo que tienen que haber pisado estos escenarios: un trozo de cada frase de noche.ts y de barco.ts (las de
+  // tareaImposible, revisarTareas y llegaBarco ya están en la lista del día). Si falta alguna, se dice y no se escribe
+  // el archivo.
+  {
+    const escenarios = partida.escenarios.slice(primeroDeLaNoche), escrito = JSON.stringify(escenarios);
+    const FRASES = [
+      // avisosDeTareas y motivoAccion
+      ' (+ lo que traiga Íñigo)', ' (+ lo que traigan Íñigo y Paz)', ') necesita 1 material: tenéis 1, y 1 se gasta antes en otras tareas', ') necesita 6 materiales: tenéis 8, y 3 se gastan antes en otras tareas',
+      ') necesita al menos 5 cartuchos (gasta 7–13): tenéis 14, y unos 10 se gastan antes en otras cacerías', ' necesita al menos 5 cartuchos (gasta 7–13): no quedan cartuchos (+ lo que traiga Íñigo).', ' defenderá sin cartuchos esta noche: no quedan cartuchos', ' defenderá sin cartuchos esta noche: tenéis 3.',
+      'Los 2 defensores defenderán sin cartuchos esta noche: ', ' puede gastar hasta 13 cartuchos esta noche: tenéis 12.', 'Los 2 defensores pueden gastar hasta 26 cartuchos esta noche: tenéis 25.', ', y unos 20 se gastan antes en la caza', 'tenéis 30, y unos 10 se gastan antes en la caza',
+      ' está herido y Ana no está curando.', ' está herida y Ana no está curando.', 'Olga y Paz están heridas y Ana no está curando.', 'Olga y Teo están heridos y ', ' y Ana e Íñigo no están curando.',
+      '\\"No existe\\"', '\\"La torre ya está a 100\\"', '\\"Las vallas ya están a 100\\"', '\\"Las puertas ya están a 100\\"', '\\"Faltan materiales: tenéis 1 de 2\\"', '\\"Faltan materiales: tenéis 0.5 de 1\\"', '\\"La lámpara ya está a 100\\"',
+      // resolverTareas
+      ' trae la pesca del día: +', ' traen la pesca del día: +', ' vuelve de las zarzas con las manos vacías', ' vuelven de las zarzas con las manos vacías', ' vuelve de las zarzas con las manos moradas: +', ' vuelven de las zarzas con las manos moradas: +',
+      ' pone cubos, ollas y lonas bajo la lluvia: +', ' ponen cubos, ollas y lonas bajo la lluvia: +', ' sube agua del aljibe, cubo a cubo: +', ' suben agua del aljibe, cubo a cubo: +',
+      ' se cose la herida sin ayuda', ' intenta curarse sola, apretando los dientes', ' intenta curarse solo, apretando los dientes', ' quería reparar, pero no quedan materiales.', ' trabaja con oficio en las vallas: +', ' apuntala las vallas: +',
+      ' apuntala las puertas: +', ' la torre: +', ' y una pierna abierta. Hay 3 días para curar eso.', ' de materiales y una pierna abierta', ' cartuchos y una pierna abierta', ' de carbón y una pierna abierta', 'volvió herida de tierra', 'volvió herido de tierra',
+      ' vuelve de tierra por las rocas, sin un rasguño: +', ' vuelve de tierra por las rocas: +', ' quería salir a cazar, pero con 1 cartucho no se va al monte.', ' quería salir a cazar, pero con 4 cartuchos no se va al monte.',
+      ' quería salir a cazar, pero no queda ni un cartucho.', ' trae caza (+', ' cartuchos gastados) y un zarpazo que no es de jabalí', 'volvió herido de la caza', 'volvió herida de la caza', 'Disparos lejos, en el monte. ', ' de comida, 5 cartuchos gastados.',
+      ' cose y venda a ', ' hace lo que puede con ', ' mira las vallas: ya no admiten más refuerzo.', ' quería reforzar las vallas, pero hacen falta 6 materiales.', ' pasa el día entero con postes, travesaños y alambre',
+      ' imita al contramaestre del barco', ': un rato de risa.', ' pasa la tarde arriba, con la lente y el aceite: lámpara +', ' quería cocinar, pero no hay nada que echar a la olla.', ' hace un guiso con lo que hay', ': un plato caliente.',
+      ': ha descansado.', ': han descansado.',
+      // cenar
+      'No cenas. Llevas 1 día sin comer.', 'No cenas. Llevas 2 días sin comer.', 'Ni una gota en los bidones. Llevas 1 día sin beber.', 'Llevas 2 días sin beber.', 'El guardia a sueldo se queda sin su ración',
+      'No hay cena para ', ': se acuestan sin cenar.', ': se acuesta sin cenar.', 'No hay agua para ', ': no han bebido en todo el día.', ': no ha bebido en todo el día.', '\\"causa\\":\\"hambre\\"', '\\"causa\\":\\"sed\\"',
+      // night
+      'No hay con qué encender la lámpara. El mar queda a oscuras.', 'Dejas la lámpara apagada. El mar queda a oscuras.', 'sin paga y −20 de reputación.', 'sin paga y −30 de reputación (es la 2.ª noche a oscuras', '(es la 6.ª noche a oscuras',
+      'El barco a la deriva ve tu luz y vira a tiempo. Pagan doble: 300 chelines.', 'Luz Media. Los barcos encuentran el canal. Te apuntan 60 chelines.', 'Luz Baja: con este tiempo no basta. Te pagan la mitad (15 chelines)',
+      'El barco en apuros pedía toda la luz', 'Sin luz no hay nada que mirar desde tierra', 'El faro es una piedra más en la oscuridad', 'A oscuras, hasta ellos pierden el camino', 'Vienen de tierra con la marea baja. Cuentas unos ',
+      'Pasada la medianoche, el istmo se llena de sombras.', 'La luz los llama y ellos acuden.', ' Abajo se gasta un cartucho.', ' Abajo se gastan 3 cartuchos.', 'No pasan de las vallas. Al alba', 'Sin vallas, los de abajo los frenan en el patio',
+      'Arañan las vallas un rato y se cansan', 'Rondan el patio un rato', 'Son demasiados. Rompen: vallas −', ', puertas −', ', torre −', 'Rompen: puertas −', 'Rompen: torre −', ': el asalto llegó a la torre.', ': el asalto llegó a las puertas.',
+      ': el asalto rompió las vallas.', 'Las puertas ya no cierran', ': una herida fea. Hay 3 días para curar eso.', ': heridos. Hay 3 días', ': salieron heridas del asalto.', ': salieron heridos del asalto.', ': salió herida del asalto.',
+      ': salió herido del asalto.', '\\"causa\\":\\"torre\\"', 'Por radio, una voz que no conoces', 'Amanece. Hace un año que subiste', '\\"causa\\":\\"contrato\\"', '\\"causa\\":\\"despido\\"',
+      // barco
+      ' y deja el hatillo en el suelo. «Total, ya he llegado hasta aquí»', '«Una semana más», dice. Se queda.', ' ni se lo piensa. «He venido por el barco, no por el faro»', ' niega con la cabeza. «Aquí solo se espera»',
+      'Embarcan 1. Desde cubierta', 'Embarcan 5. Desde cubierta', 'Pasaje: 80 chelines y +3 de reputación.', 'Nadie sube al barco esta vez.', 'embarcaste a un mordido. −15 de reputación.', 'embarcaste a un mordido. −30 de reputación.',
+      'Los del barco clavan postes y chapa', 'se va con el próximo barco.', 'se queda hasta el final del contrato.', 'El barco leva anclas. Es el último de tu contrato.', 'El barco leva anclas. Volverá mañana.', 'El barco leva anclas. Volverá en 7 días.',
+      'El barco leva anclas. Volverá en 5 días.'
+    ];
+    const faltan = FRASES.filter(f => escrito.indexOf(f) < 0);
+    // Las partidas seguidas tienen que pasar por las cuatro estaciones y acabar algún contrato
+    const seguidos = JSON.stringify(escenarios.filter(e => e.nombre.indexOf('días y noches seguidos') >= 0));
+    for (const f of ['Empieza el verano', 'Empieza el otoño', 'Empieza el invierno', 'el contrato está cumplido', 'El barco fondea']) if (seguidos.indexOf(f) < 0) faltan.push(`(en las partidas seguidas) ${f}`);
+    if (faltan.length) throw new Error(`esperados-js: los escenarios de la noche y del barco no pasan por todo.\n  Frases que no salen (${faltan.length}):\n    ` + faltan.join('\n    '));
+    partida.deLaNoche = { escenarios: escenarios.length, pasos: escenarios.reduce((n, e) => n + e.pasos.length, 0), frases: FRASES.length };
+  }
 }
 
 const esperados = {
@@ -1174,6 +1536,6 @@ fs.writeFileSync(destino, JSON.stringify(esperados) + '\n');
 console.log(`pruebas/esperados-js.json: round ${esperados.round.length}, texto ${esperados.texto.length}, toFixed ${esperados.toFixed.length}, imul ${esperados.imul.length}, ` +
   `div ${esperados.div.length}, mod ${esperados.mod.length}, orden ${entrada.length}, mulberry32 ${Object.keys(tiradas).length} × ${tiradas[0].length}, azar ${azar.pasos.length} pasos, ` +
   `textos (${TABLAS.length} tablas y ${textos.experiencias.length} experiencias), diario (${Object.values(diario).reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0)} casos y ${diario.decir.pasos.length} líneas), ` +
-  `partida (${partida.nuevas.length + partida.sinNadie.length} partidas nuevas y ${partida.escenarios.length} escenarios con ${partida.escenarios.reduce((n, e) => n + e.pasos.length, 0)} pasos; del día, ${partida.delDia.escenarios} escenarios con ${partida.delDia.pasos} pasos y ${partida.delDia.frases} frases comprobadas), ` +
+  `partida (${partida.nuevas.length + partida.sinNadie.length} partidas nuevas y ${partida.escenarios.length} escenarios con ${partida.escenarios.reduce((n, e) => n + e.pasos.length, 0)} pasos; del día, ${partida.delDia.escenarios} escenarios con ${partida.delDia.pasos} pasos y ${partida.delDia.frases} frases comprobadas; de la noche y del barco, ${partida.deLaNoche.escenarios} escenarios con ${partida.deLaNoche.pasos} pasos y ${partida.deLaNoche.frases} frases comprobadas), ` +
   `eventos ${esperados.eventos.length}`);
 console.log(`  en los días seguidos: ${partida.delDia.opciones}`);

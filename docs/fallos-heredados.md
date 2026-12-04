@@ -85,6 +85,19 @@ diferencia. (El mecanismo está puesto por si alguna vez hiciera falta: a una ex
   ello todas las partidas en las que haya alguien en el muelle. `Refugiados.crearRefugiado` hace lo mismo (lo prueba el
   escenario «nombres agotados» de `pruebas/pruebas.gd`). Anotado en la tarea 3 de la G0.
 
+### 4. `comprar` (barco.ts): comprar una cantidad negativa es vender
+
+- **Dónde:** `comprar(S, recurso, n)`, en `src/core/barco.ts`:
+  `n = n || 1; … if (S.dinero < precio * n) return false; S.dinero -= precio * n; S[recurso] += enBalas(recurso, n);`.
+- **Qué pasa:** no se mira que `n` sea una cantidad de verdad. Con un número negativo, el «no me llega el dinero» nunca
+  salta (el precio sale negativo), el dinero **sube** y el recurso baja: se vende al precio de compra, y sin mirar si
+  hay tanto (el recurso puede quedar en negativo). Con decimales se compran trozos de unidad (`n = 2.5`), y con 0 se
+  compra una (`0 || 1` es 1).
+- **Cómo se reproduce:** con el barco fondeado, `comprar(S, 'comida', -2)` → `true`: +40 chelines y −2 de comida.
+- **Por qué se deja:** la interfaz solo pide cantidades enteras y positivas, y la G0 no cambia ninguna regla.
+  `Barco.comprar` hace lo mismo con negativos, decimales, 0 y `null` (lo prueba el escenario «barco · quedarse, embarcar,
+  comprar y zarpar» de `pruebas/pruebas.gd`). Anotado en la tarea 5 de la G0.
+
 ## Lo que no se ha copiado
 
 Cosas que el núcleo web hace por ser JavaScript y que el núcleo en GDScript **no** repite. Ninguna se alcanza jugando ni
@@ -115,5 +128,37 @@ los dos núcleos no contestan lo mismo.
   para el evento (compara con `===`) y se toma por la última; el port contesta `false`, como con cualquier índice que
   no existe. Con números (también negativos, con decimales o fuera de la lista) y con `null`, los dos contestan lo mismo
   (probado).
+- `elegirEvento(S, i)` con un evento que no existe: si `S.evento.id` no es el de ningún evento de `EVENTS` (un estado
+  estropeado: jugando no pasa, el id lo pone siempre `tirarEvento`), el original **lanza una excepción**
+  (`EVENTS.find(…)` no encuentra nada y se llama a `.elegir` de `undefined`) y deja el evento como estaba, sin resolver.
+  El port no tiene excepciones: no llama a ninguna función de evento, da la decisión por tomada (sin resultado, con la
+  opción «Seguir») y devuelve `true`. No es una regla distinta, es lo que cada lenguaje hace con un estado que ya está
+  mal; se apunta porque ahí los dos núcleos no contestan lo mismo.
+- `NaN` donde se espera un sí o un no, o un nivel: para JavaScript `NaN` vale por «no»; para GDScript, un número con
+  decimales distinto de cero vale por «sí», y `NAN` lo es. Con `resolverLlegada(S, NaN)` el original rechaza y el port
+  acoge. Con `fijarLuz(S, NaN)` el original deja `S.luz = NaN` (ni el redondeo ni los límites lo quitan) y el port se
+  queda con un nivel entero (lo que dé `int(NAN)`, ya entre 0 y el máximo). No se alcanza desde la interfaz ni desde el
+  comparador: ninguno de los dos pasa nunca un `NaN`.
 
-Anotado en la tarea 4 de la G0.
+Anotado en la tarea 4 de la G0 (los dos últimos puntos, en la tarea 5).
+
+### C. Argumentos que no existen o de otro tipo en la noche y en el barco (noche.ts y barco.ts)
+
+- `motivoAccion(S, 'reparar', estructura)`: tiene el mismo `in ESTRUCTURA` que `accionReparar` (apartado A). Con una
+  clave heredada (`'toString'`…) el original no dice «No existe»: sigue adelante y contesta lo de los materiales (o
+  `null`, si hay); el port contesta «No existe», como con cualquier otra cosa que no sea vallas, puertas o torre
+  (probado con «tejado», «», `null`, un número y sin el argumento).
+- `comprar(S, recurso, n)` con una clave heredada: en el original, `CONFIG.barco.precios['toString']` no es
+  `undefined` (es una función), así que la compra sigue adelante, deja `S.dinero = NaN` y devuelve `true`. El port solo
+  vende lo que tiene precio; con lo demás («dinero», «reputacion», «», `null`…) devuelve `false`, igual que el original
+  (probado).
+- `prevision(S, nivel)` con un nivel que no existe: el original lanza una excepción (no hay `CONFIG.luz.niveles[nivel]`)
+  con un nivel negativo, con decimales o mayor que 4. En el port, un índice negativo cuenta desde el final de la lista
+  (−1 es el nivel 4) y uno con decimales pierde los decimales; con uno mayor que 4, Godot da un error. La interfaz y el
+  piloto piden siempre un nivel de 0 a 4 (probados los cinco).
+- `calcularDefensa(S, horda)` sin el segundo argumento: en el original `undefined` no es `null`, así que cuenta como
+  «la noche de verdad» con una horda que no es un número (nadie deja de disparar por haber parado ya la horda, y se
+  tira del azar). En el port el argumento es obligatorio: sin él, Godot da un error. Todo el núcleo la llama con `null`
+  (la previsión) o con un número (la noche).
+
+Anotado en la tarea 5 de la G0.

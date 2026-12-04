@@ -1,12 +1,14 @@
 extends SceneTree
 ## Pruebas propias de la G0: los helpers de Js (scripts/core/js.gd), el azar (scripts/core/azar.gd), los textos
 ## (scripts/core/textos.gd), el diario (scripts/core/diario.gd), los refugiados (scripts/core/refugiados.gd), la partida
-## (scripts/core/partida.gd), el día (scripts/core/dia.gd) y los eventos (scripts/core/eventos.gd), con lo que el día usa
-## ya de la noche y del barco (scripts/core/noche.gd y barco.gd), contra lo que da JavaScript en las mismas operaciones
+## (scripts/core/partida.gd), el día (scripts/core/dia.gd), los eventos (scripts/core/eventos.gd), la noche
+## (scripts/core/noche.gd), el barco (scripts/core/barco.gd) y el reparto de tareas del autojugador (autoTareas, lo
+## único que hay todavía de scripts/core/auto.gd), contra lo que da JavaScript en las mismas operaciones
 ## (pruebas/esperados-js.json, que escribe «node tools/esperados-js.cjs»), y la comprobación del orden de las claves que
 ## hace el servidor del núcleo (pruebas/servidor_nucleo.gd).
 ## Lo que el núcleo web exporta (CONFIG, el calendario y, tarea a tarea, las reglas) lo compara además, llamada a llamada,
-## tools/comparar-godot.cjs; aquí se prueba lo que ese comparador no ve o todavía no alcanza.
+## tools/comparar-godot.cjs; aquí se prueba lo que ese comparador no ve o no alcanza (las funciones de dentro, las
+## estaciones, el final del año y las ramas que una partida al azar casi nunca pisa).
 ## Uso: godot --headless --path . --script res://pruebas/pruebas.gd
 ## Escribe «OK» y sale con 0 si todo coincide; si no, dice qué falla y sale con 1.
 
@@ -22,8 +24,11 @@ const DE_DIA := ["morning", "decirFecha", "mayuscula", "efectosEstacion", "rendi
 	"resolverLlegada", "hacerSitio", "empezarDia", "nivelMaximo", "fijarLuz", "puedeActuar", "accionReparar", "accionLampara", "accionPescar", "accionAgua",
 	"accionRebuscar", "accionHablar", "accionCurarGuardian"]
 const DE_EVENTOS := ["adultosDentro", "candidatosFiebre", "probEventoHostil", "tirarEvento", "elegirEvento", "trasEvento"]
-const DE_NOCHE := ["estructuraMasDebil", "quienHace", "tareaImposible", "revisarTareas"]
-const DE_BARCO := ["llegaBarco"]
+const DE_NOCHE := ["estructuraMasDebil", "quienHace", "tareaImposible", "revisarTareas", "defensores", "defensaPasiva", "defensaGuardia", "valorDefensa", "valorMunicion",
+	"calcularDefensa", "prevision", "colaDeTareas", "avisosDeTareas", "motivoAccion", "resolverTareas", "cenar", "anotarNoche", "night"]
+const DE_BARCO := ["llegaBarco", "probQuedarse", "enElMuelle", "plazasBarco", "pedirQuedarse", "embarcar", "comprar", "comprarDefensa", "zarpar", "siguienteBarco",
+	"vendraOtroBarco"]
+const DE_AUTO := ["autoTareas"]
 
 var _total := 0
 var _fallos := 0
@@ -538,6 +543,7 @@ func _clase_de(fn: String) -> Script:
 	if fn in DE_EVENTOS: return Eventos
 	if fn in DE_NOCHE: return Noche
 	if fn in DE_BARCO: return Barco
+	if fn in DE_AUTO: return Auto
 	return Refugiados
 
 
@@ -664,6 +670,12 @@ func _fachada() -> void:
 	_igual("Lumen.EXPERIENCIAS es Textos.EXPERIENCIAS", is_same(Lumen.EXPERIENCIAS, Textos.EXPERIENCIAS), true)
 	_igual("Lumen.TAREAS es Textos.TAREAS", is_same(Lumen.TAREAS, Textos.TAREAS), true)
 	_igual("Lumen.EVENTS es Eventos.EVENTS", is_same(Lumen.EVENTS, Eventos.EVENTS), true)
+	_igual("Lumen.ORDEN_TAREAS es Noche.ORDEN_TAREAS", is_same(Lumen.ORDEN_TAREAS, Noche.ORDEN_TAREAS), true)
+	_igual("Lumen.ship es Barco.ship", is_same(Lumen.ship, Barco.ship), true)
+	# ship: las ocho funciones del barco bajo un solo nombre, con sus claves en su orden; cada una es la de Barco
+	_igual("las claves de ship, en su orden", Barco.ship.keys(), ["llegar", "pedirQuedarse", "embarcar", "comprar", "comprarDefensa", "zarpar", "probQuedarse", "plazasBarco"])
+	for k: String in Barco.ship:
+		_igual("ship.%s es la función de Barco" % k, Barco.ship[k] is Callable and Barco.ship[k].is_valid() and Barco.ship[k].get_method() == ("llegaBarco" if k == "llegar" else k), true)
 	_igual("la versión", Config.CONFIG.get("version"), "0.5.1")
 
 

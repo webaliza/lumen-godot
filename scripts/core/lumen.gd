@@ -20,6 +20,10 @@ static func portadas() -> PackedStringArray:
 		"morning", "continuarParte", "resolverLlegada", "hacerSitio", "esDiaDeBarco", "penaRechazo", "costeApagada",
 		"empezarDia", "nivelMaximo", "fijarLuz", "accionReparar", "accionLampara", "accionPescar", "accionAgua", "accionRebuscar", "accionHablar",
 		"EVENTS", "elegirEvento",
+		"ship", "plazasBarco", "pedirQuedarse", "embarcar", "comprar", "comprarDefensa", "zarpar",
+		"ORDEN_TAREAS", "colaDeTareas", "tareaImposible", "avisosDeTareas", "revisarTareas", "motivoAccion", "resolverTareas",
+		"calcularDefensa", "prevision", "night",
+		"autoTareas",
 	])
 
 
@@ -222,3 +226,86 @@ static var EVENTS: Array[Dictionary]:
 
 static func elegirEvento(S: Dictionary, i: Variant) -> bool:
 	return Eventos.elegirEvento(S, i)
+
+
+# ------------------------------ barco ------------------------------
+
+## La lógica del barco bajo un solo nombre: el mismo diccionario que Barco.ship (sus funciones, como Callable).
+static var ship: Dictionary:
+	get: return Barco.ship
+
+
+static func plazasBarco(S: Dictionary) -> int:
+	return Barco.plazasBarco(S)
+
+
+static func pedirQuedarse(S: Dictionary, id: Variant, oferta: Variant = null) -> bool:
+	return Barco.pedirQuedarse(S, id, oferta)
+
+
+static func embarcar(S: Dictionary) -> bool:
+	return Barco.embarcar(S)
+
+
+static func comprar(S: Dictionary, recurso: Variant, n: Variant = null) -> bool:
+	return Barco.comprar(S, recurso, n)
+
+
+static func comprarDefensa(S: Dictionary, cual: Variant) -> bool:
+	return Barco.comprarDefensa(S, cual)
+
+
+static func zarpar(S: Dictionary) -> bool:
+	return Barco.zarpar(S)
+
+
+# ------------------------------ noche ------------------------------
+
+## El orden en que se resuelven las tareas al caer la noche: la misma lista que Noche.ORDEN_TAREAS.
+static var ORDEN_TAREAS: Array:
+	get: return Noche.ORDEN_TAREAS
+
+
+static func colaDeTareas(S: Dictionary) -> Array:
+	return Noche.colaDeTareas(S)
+
+
+## Devuelve null si la tarea puede servir, o { motivo, aviso }.
+static func tareaImposible(S: Dictionary, r: Dictionary, t: Variant) -> Variant:
+	return Noche.tareaImposible(S, r, t)
+
+
+static func avisosDeTareas(S: Dictionary) -> Array:
+	return Noche.avisosDeTareas(S)
+
+
+static func revisarTareas(S: Dictionary) -> void:
+	Noche.revisarTareas(S)
+
+
+## Devuelve el motivo (texto corto) o null.
+static func motivoAccion(S: Dictionary, a: Variant, estructura: Variant = null) -> Variant:
+	return Noche.motivoAccion(S, a, estructura)
+
+
+static func resolverTareas(S: Dictionary) -> void:
+	Noche.resolverTareas(S)
+
+
+## horda: un número (la noche de verdad: tira del azar) o null (la previsión: no lo toca).
+static func calcularDefensa(S: Dictionary, horda: Variant) -> Dictionary:
+	return Noche.calcularDefensa(S, horda)
+
+
+static func prevision(S: Dictionary, nivel: Variant) -> Dictionary:
+	return Noche.prevision(S, nivel)
+
+
+static func night(S: Dictionary) -> Dictionary:
+	return Noche.night(S)
+
+
+# ------------------------------ autojugador ------------------------------
+
+static func autoTareas(S: Dictionary) -> void:
+	Auto.autoTareas(S)
