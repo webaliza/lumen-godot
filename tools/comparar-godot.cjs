@@ -10,15 +10,21 @@
 // Es tools/comparar.cjs del repo web con B al otro lado de una tubería: el piloto del bloque A toma las mismas
 // decisiones (salen de un generador propio de este script, nunca del azar de los núcleos) y la primera diferencia se
 // busca igual. Los bloques, como allí:
-//   0 · Exportaciones. De momento, solo mulberry32 (4 semillas, 5 tiradas de cada una); los nombres, los tipos y los
-//       datos (CONFIG, TAREAS…) se añaden cuando estén portados (la orden «exportaciones» del servidor ya los da).
+//   0 · Exportaciones: los mismos nombres que exporta el núcleo web (menos los tres de la migración, que no se
+//       portan), del mismo tipo, y los mismos datos (CONFIG, TAREAS… tal como los deja JSON: las funciones que llevan
+//       dentro EVENTS y EXPERIENCIAS se comparan al ejecutarse en los otros bloques). Y mulberry32 (4 semillas, 5
+//       tiradas de cada una).
 //   A · Partidas al azar paso a paso: tras cada llamada se comparan el valor devuelto y el estado entero. La mitad se
 //       juega en modo campaña y la otra mitad en el infinito.
-//   B · Simulaciones y D · Calendario y campaña: pendientes de que se porten sus funciones (se copian de comparar.cjs).
+//   B · Simulaciones: pendiente de que se porten sus funciones (se copia de comparar.cjs).
+//   D · Calendario y campaña. De momento, el calendario: fecha, diaDelBarco y esFinDeAnio día a día durante dos años
+//       largos, y factorEstacion. El resto (runSimCampana, las partidas con la horda sin crecer y el día fabricado de
+//       cada estación) se copia de comparar.cjs cuando estén portadas sus funciones.
 //   El bloque C del original (migración de partidas antiguas) no existe aquí: en Godot no hay nada que migrar.
 //
-// --hasta-no-portada: mientras el port no esté completo, una partida que pide una función que Lumen todavía no tiene
-// se deja ahí y cuenta como «cubierta hasta <esa función>», sin fallo. Sin la opción, eso es una diferencia.
+// --hasta-no-portada: mientras el port no esté completo, lo que Lumen todavía no tiene no cuenta como fallo: una
+// exportación sin portar se apunta en la lista de «sin portar», y una partida (o un bloque) que pide una función que
+// falta se deja ahí y cuenta como «cubierta hasta <esa función>». Sin la opción, todo eso son diferencias.
 // --espera S: segundos que se espera cada respuesta del servidor (por defecto, 30). Si una no llega, se dice a qué orden
 // no ha contestado y se sale con 2.
 //
@@ -265,19 +271,26 @@ function noPortada(accion, nombre) {
 }
 
 /* ------------------------------- bloque 0 -------------------------------- */
-let portadas = [];   // los nombres que Lumen dice tener ya
+let sinPortar = [];   // con --hasta-no-portada: las exportaciones del núcleo web que Lumen todavía no tiene
 async function bloqueExportaciones() {
   donde.bloque = '0 · exportaciones';
-  portadas = Object.keys((await godot({ op: 'exportaciones' })).nombres);
+  const B = await godot({ op: 'exportaciones' });   // {nombres: {nombre: 'function' | 'object'}, datos: {nombre: valor}}
   const deLaWeb = Object.keys(A).filter(k => FUERA_DE_LA_G0.indexOf(k) < 0);
-  const ajenas = portadas.filter(k => deLaWeb.indexOf(k) < 0);
-  if (ajenas.length) fallo('nombres de Lumen.portadas()', 'exportaciones', ser([]), ser(ajenas));   // nombres que el núcleo web no exporta
+  sinPortar = HASTA_NO_PORTADA ? deLaWeb.filter(k => !(k in B.nombres)) : [];
+  // Los mismos nombres y del mismo tipo. Un nombre de más en Lumen es siempre una diferencia; uno de menos, también,
+  // salvo con --hasta-no-portada
+  const nombres = (lista, tipoDe) => lista.slice().sort().map(k => `${k}:${tipoDe(k)}`);
+  iguales('nombres y tipos de las exportaciones (module.exports frente a Lumen.portadas())', 'exportaciones',
+    ser(nombres(deLaWeb.filter(k => sinPortar.indexOf(k) < 0), k => typeof A[k])), ser(nombres(Object.keys(B.nombres), k => B.nombres[k])));
+  const datos = deLaWeb.filter(k => typeof A[k] !== 'function' && k in B.nombres);
+  for (const k of datos) iguales(`datos de ${k}`, k, ser(A[k]), ser(B.datos[k]));
   for (const s of [0, 1, 46, 0xffffffff]) {
     const gA = A.mulberry32(s), vB = (await godot({ op: 'mulberry32', semilla: s, cuantos: 5 })).valores;
     for (let i = 0; i < 5; i++) iguales(`mulberry32(${s}), valor ${i + 1}`, 'valor devuelto', ser(gA()), ser(vB[i]));
     contar('mulberry32');
   }
-  console.log(`0 · exportaciones: ${portadas.length} de ${deLaWeb.length} nombres portados; mulberry32, idéntico`);
+  console.log(`0 · exportaciones: ${deLaWeb.length - sinPortar.length} de ${deLaWeb.length} nombres, con sus tipos; datos de ${datos.join(', ') || '(ninguno)'}; mulberry32: idénticas` + (sinPortar.length ? ' hasta donde llega el port' : ''));
+  if (sinPortar.length) console.log(`    sin portar (${sinPortar.length}): ${sinPortar.join(', ')}`);
 }
 
 /* ------------------------------- bloque A -------------------------------- */
@@ -456,10 +469,40 @@ async function bloqueAzar() {
   console.log(`    eventos (${Object.keys(eventos).length} de ${A.EVENTS.length}): ` + cuenta(eventos));
 }
 
-/* ------------------------------ bloques B y D ----------------------------- */
-// Pendientes: se copian de tools/comparar.cjs del repo web cuando estén portadas simularPartida, runSim, el calendario
-// y runSimCampana. Las funciones sin estado se piden con {op: 'llamar', fn, args, conEstado: false, sinEstado: true};
-// CONFIG.horda.porDia se cambia en B con {op: 'config', ruta: 'horda.porDia', valor} y el día fabricado, con «fijar».
+/* ------------------------------- bloque B -------------------------------- */
+// Pendiente: se copia de tools/comparar.cjs del repo web cuando estén portadas simularPartida y runSim. Las funciones
+// sin estado se piden con {op: 'llamar', fn, args, conEstado: false, sinEstado: true}.
+
+/* ------------------------------- bloque D -------------------------------- */
+let calendarioHasta = null;   // con --hasta-no-portada: la función en la que se ha quedado el bloque D, si le falta alguna
+async function bloqueCalendario() {
+  donde.bloque = 'D · calendario y campaña';
+  const antes = llamadas, K = A.CONFIG.calendario;
+  /** Llama a la misma función (sin estado) en los dos núcleos y compara lo que devuelven. Devuelve lo de A. */
+  const llamar = async (nombre, lista) => {
+    const accion = `${nombre}(${lista.map(x => JSON.stringify(x)).join(', ')})`;
+    const rA = probar(() => A[nombre](...lista));
+    const rB = await godot({ op: 'llamar', fn: nombre, args: lista, conEstado: false, sinEstado: true });
+    if (rB.noPortada) noPortada(accion, rB.noPortada);
+    contar(nombre);
+    // A la excepción de A le corresponde un {"error": true} de B (como en el bloque A)
+    const excepcion = !!(rA && rA.excepcion);
+    if (excepcion !== !!rB.error) fallo(accion, 'valor devuelto', ser(sinUndefined(rA)), ser(rB.error ? '(error en Godot)' : rB.ret));
+    if (!excepcion) iguales(accion, 'valor devuelto', ser(sinUndefined(rA)), ser(rB.ret));
+    return rA;
+  };
+  try {
+    for (let dia = 0; dia <= K.diasPorAnio * 2 + K.diasPorSemana + 1; dia++) for (const f of ['fecha', 'diaDelBarco', 'esFinDeAnio']) await llamar(f, [dia]);
+    for (const e of Object.keys(A.CONFIG.estaciones)) for (const que of ['lluvia', 'agua', 'pesca', 'bayas']) await llamar('factorEstacion', [e, que]);
+  } catch (e) {
+    if (!(e instanceof NoPortada)) throw e;
+    calendarioHasta = e.nombre;
+  }
+  // Pendiente (se copia de tools/comparar.cjs cuando estén portadas sus funciones): runSimCampana, simularPartida con la
+  // horda sin crecer (CONFIG.horda.porDia se cambia en B con {op: 'config', ruta: 'horda.porDia', valor}) y un día
+  // fabricado de cada estación con su noche (el estado se pone en B con «fijar»).
+  console.log(`D · calendario: ${llamadas - antes} llamadas (fecha, diaDelBarco y esFinDeAnio de ${K.diasPorAnio * 2 + K.diasPorSemana + 2} días, y factorEstacion), ` + (calendarioHasta ? `idénticas hasta donde llega el port\n    cubierto hasta: ${calendarioHasta}` : 'idénticas'));
+}
 
 (async () => {
   const t0 = Date.now();
@@ -468,10 +511,11 @@ async function bloqueAzar() {
   console.log(`A = ${REFERENCIA}\nB = Godot (${GODOT})`);
   await bloqueExportaciones();
   await bloqueAzar();
+  await bloqueCalendario();
   console.log('Llamadas por función: ' + cuenta(cobertura));
   const nunca = Object.keys(A).filter(k => typeof A[k] === 'function' && !cobertura[k] && FUERA_DE_LA_G0.indexOf(k) < 0);
   if (nunca.length) console.log(`Sin llamada directa (${nunca.length}): ` + nunca.join(', '));
-  const aMedias = Object.keys(cubiertasHasta).length > 0;
+  const aMedias = Object.keys(cubiertasHasta).length > 0 || sinPortar.length > 0 || calendarioHasta !== null;
   console.log(`${aMedias ? 'Idénticos hasta donde llega el port' : 'Idénticos'}: ${llamadas} llamadas comparadas en ${((Date.now() - t0) / 1000).toFixed(1)} s.`);
   salir(0);
 })().catch(e => {

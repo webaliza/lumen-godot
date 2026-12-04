@@ -3,7 +3,8 @@
 // Uso: node tools/probar-servidor.cjs
 // Escribe «OK» y sale con 0 si todo va bien; si no, dice qué falla (y lo que Godot haya dicho por su salida de error) y
 // sale con 1. La ruta de Godot, como en el comparador: la variable LUMEN_GODOT.
-// Hace falta que la caché de clases de Godot esté hecha (godot --headless --path . --import, o haber pasado el comparador).
+// Hace falta que la caché de clases de Godot esté hecha (godot --headless --path . --import, o haber pasado el comparador)
+// y que Lumen tenga ya CONFIG (desde la tarea 2 de la G0).
 'use strict';
 const path = require('path');
 const { spawn } = require('child_process');
@@ -129,6 +130,17 @@ function mulberry32(semilla) {
   igual('fijar con algo que no es un objeto', await pedir('{"op":"fijar","estado":7}'), [{ error: true, motivo: 'el estado de «fijar» no es un objeto' }]);
   igual('llamar sin nombre de función', await pedir('{"op":"llamar"}'), [INTERNO]);
   igual('tras los errores, el servidor sigue', await pedir('{"op":"mulberry32","semilla":46,"cuantos":3}'), [tiradas(3)]);
+
+  /* --- los datos de Lumen y la orden «config» --- */
+  const porDia = async () => (await pedir('{"op":"exportaciones"}'))[0].datos.CONFIG.horda.porDia;
+  const deFabrica = await porDia();
+  igual('exportaciones trae CONFIG', typeof deFabrica, 'number');
+  igual('config cambia una cifra de CONFIG', await pedir('{"op":"config","ruta":"horda.porDia","valor":0}'), [{ ok: true }]);
+  igual('la cifra cambiada se ve en exportaciones', await porDia(), 0);
+  const hex = Buffer.alloc(8); hex.writeDoubleLE(deFabrica);
+  igual('config la devuelve a su valor (con decimales: como {"f64"})', await pedir(`{"op":"config","ruta":"horda.porDia","valor":{"f64":"${hex.toString('hex')}"}}`), [{ ok: true }]);
+  igual('y vuelve a ser la de antes, bit a bit', await porDia(), deFabrica);
+  igual('config con una ruta que no existe', await pedir('{"op":"config","ruta":"no.existe.nada","valor":1}'), [INTERNO]);
 
   /* --- el orden de las claves de JavaScript en lo que se contesta --- */
   const claves = async (que, estado, esperado) => {

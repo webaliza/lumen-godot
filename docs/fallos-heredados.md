@@ -48,4 +48,12 @@ diferencia. (El mecanismo está puesto por si alguna vez hiciera falta: a una ex
 
 ## Lista
 
-_Ninguno por ahora._
+### 1. `yNombre` (diario.ts): «e» delante de «hie…» e «y» delante de «hí…»
+
+- **Dónde:** `yNombre(n)`, en `src/core/diario.ts` (la usa `lista`): `/^(hi|i|í)/i.test(n) ? ' e ' : ' y '`.
+- **Qué pasa:** la conjunción sale «e» si el nombre empieza por «i», «í» o «hi», sin mirar más. En castellano, delante de
+  «hie…» va «y» (la «i» ahí no suena como vocal) y delante de «hí…», «e»; la función da lo contrario en los dos casos.
+- **Cómo se reproduce:** `lista(['Marta', 'Hierro'])` → «Marta e Hierro»; `lista(['Marta', 'Hípica'])` → «Marta y Hípica».
+- **Por qué se deja:** hoy no se ve nunca (ningún nombre de `NOMBRES` empieza por «Hie» ni por «Hí»: solo pasan por ahí
+  Inés, Irene, Íñigo y Hugo), y la G0 no cambia ningún texto. `Diario.yNombre` hace lo mismo que el original, letra a
+  letra (lo prueba `pruebas/pruebas.gd`). Anotado en la tarea 2 de la G0.

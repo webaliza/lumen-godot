@@ -17,6 +17,15 @@
 //   azar:       { semilla, pasos: [[función, argumentos…, resultado]…], rngFinal }   las tiradas de azar.ts, seguidas, sobre
 //               un mismo estado: ['rInt', a, b, r], ['pick', lista, elegido], ['chance', hex p, r], ['redondeoAzar', hex x, r]
 //               y ['elegirPonderado', [hex peso…], r]
+// Y lo que el núcleo web tiene dentro pero no exporta (textos.ts y diario.ts), sacado del propio núcleo compilado
+// (referencia/lumen-core-web-final.cjs), para probar scripts/core/textos.gd y scripts/core/diario.gd:
+//   textos:     { tablas: {NOMBRES, NINO, TAREAS, RECURSO…}, experiencias: [[clave, [sus claves], f, m, pasado de una mujer,
+//               pasado de un hombre]…], ao: [de una mujer, de un hombre], le: [ídem] }
+//   diario:     { lista: [[nombres, texto]…], yNombre: [[nombre, texto]…], sig, pct y chelines: [[hex n, texto]…],
+//               coma: [[hex n o {s: texto}, texto]…], enBalas: [[recurso, hex n, hex resultado]…], cuanto: [[recurso, hex n, texto]…],
+//               balasMedia: hex, gastoBalas: { semilla, valores, rngFinal },
+//               decir: { limite, pasos: [[día, texto, clase o null, ¿se pasa la clase?]…], registro, informe (los dos, como
+//               texto JSON), mudo: [lo mismo que un paso] } }
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -141,6 +150,62 @@ const azar = { semilla: 46, pasos: [], rngFinal: 0 };
   azar.rngFinal = S.rng;
 }
 
+/* --- lo que el núcleo web no exporta: las tablas de textos.ts y las funciones de diario.ts ---
+   En el núcleo compilado son variables y funciones sueltas del archivo. Para alcanzarlas se ejecuta su código dentro de una
+   función que, al acabar, las devuelve: así los valores esperados salen del propio núcleo web, no de una copia.
+   (CONFIG no hace falta aquí, salvo por el límite del registro: sus datos los compara tools/comparar-godot.cjs.) */
+const DE_DENTRO = ['CONFIG', 'NOMBRES', 'NINO', 'EXPERIENCIAS', 'TAREAS', 'RECURSO', 'ESTRUCTURA', 'EXCUSAS', 'ZONAS', 'SECRETOS', 'SECRETOS_NINO', 'ESTACION',
+  'EMPIEZA_ESTACION', 'CLIMA', 'ao', 'le', 'decir', 'lista', 'yNombre', 'sig', 'pct', 'coma', 'gastoBalas', 'balasMedia', 'enBalas', 'cuanto', 'chelines'];
+const codigo = fs.readFileSync(path.join(__dirname, '..', 'referencia', 'lumen-core-web-final.cjs'), 'utf8');
+const N = new Function('module', 'exports', 'require', `${codigo}\nreturn { ${DE_DENTRO.join(', ')} };`)({ exports: {} }, {}, require);
+
+const TABLAS = ['NOMBRES', 'NINO', 'TAREAS', 'RECURSO', 'ESTRUCTURA', 'EXCUSAS', 'ZONAS', 'SECRETOS', 'SECRETOS_NINO', 'ESTACION', 'EMPIEZA_ESTACION', 'CLIMA'];
+const textos = {
+  tablas: Object.fromEntries(TABLAS.map(k => [k, N[k]])),
+  experiencias: Object.keys(N.EXPERIENCIAS).map(k => {
+    const e = N.EXPERIENCIAS[k];
+    return [k, Object.keys(e), e.f, e.m, e.pasado({ g: 'f' }), e.pasado({ g: 'm' })];
+  }),
+  ao: [N.ao({ g: 'f' }), N.ao({ g: 'm' })],
+  le: [N.le({ g: 'f' }), N.le({ g: 'm' })]
+};
+
+const diario = {};
+{
+  // yNombre mira cómo empieza el nombre (hi, i, í; en mayúsculas o minúsculas): los que empiezan así, los que casi, y letras raras
+  const nombres = ['Marta', 'Inés', 'Íñigo', 'Hugo', 'Irene', 'Andrés', 'Hilario', 'hiena', 'isla', 'ícaro', 'Hielo', 'Hueso', 'Olalla', 'Y', 'i', 'I', 'í', 'Í', 'h', 'H',
+    'hi', 'HI', 'hI', 'Hi', 'hí', 'HÍ', '', ' Inés', 'Ximena', 'HIPÓLITO', 'Ignacio', 'ïo', 'Ìo', 'ıo', 'İo', 'hıo', 'Hİo', 'Yolanda', 'ya', 'Elías', 'Úrsula', 'ǐo', 'ⅰ'];
+  diario.yNombre = nombres.map(n => [n, N.yNombre(n)]);
+  diario.lista = [[], ['Marta'], ['Inés'], ['Marta', 'Inés'], ['Inés', 'Marta'], ['Marta', 'Hugo', 'Irene'], ['Andrés', 'Mateo', 'Tomás', 'Íñigo'], ['Hilario', 'Hugo'], ['Hugo', 'Hilario'],
+    ['Marta', 'Lucía', 'Carmen', 'Inés', 'Rosa'], ['', ''], ['Ana', '']].map(l => [l, N.lista(l)]);
+  diario.sig = [0, -0, 1, -1, 5, -5, 10, -10, 15, -15, 20, -25, 100, 1.5, -1.5, 0.25, -0.1, 2.5, -7.5, 0.1 + 0.2].map(n => [hex(n), N.sig(n)]);
+  const paraPct = [0, 1, 0.5, 0.25, 0.125, 0.005, 0.015, 0.025, 0.2, 0.05, 0.15, 0.35, 0.6, 0.7, 0.075, 1.5, 0.3, 0.999, 0.994, 0.995, 0.145, 0.285, 0.565, 0.575, -0.25, -0.005, -0.015,
+    0.1 + 0.2, 0.9, 0.12, 0.29, 0.57, 0.58, 1.15, 0.045, 0.055, 0.10, 0.40, 2];
+  for (let k = 0; k <= 40; k++) paraPct.push(k / 40, 0.6 - 0.05 * k, 0.5 + 0.005 * k);
+  diario.pct = paraPct.map(x => [hex(x), N.pct(x)]);
+  diario.coma = [1.5, 2, 0.1 + 0.2, 10.25, -3.5, 1e21, 1.5e-7, 0, 0.5, 2.25, 7, 12.5, '2.5', '1.234.567', 'sin punto', '', '3.', '.5'].map(x => [typeof x === 'string' ? { s: x } : hex(x), N.coma(x)]);
+  const RECURSOS = ['municion', 'combustible', 'comida', 'agua', 'materiales', 'medicinas'], CANTIDADES = [0, 1, 2, 3, 30, 100, 1.5, 2.5, -1];
+  diario.enBalas = [], diario.cuanto = [];
+  for (const r of RECURSOS) for (const n of CANTIDADES) { diario.enBalas.push([r, hex(n), hex(N.enBalas(r, n))]); diario.cuanto.push([r, hex(n), N.cuanto(r, n)]); }
+  diario.chelines = [0, 1, 2, 30, 50, 80, 200, 250, 1.5, -1, 1000].map(n => [hex(n), N.chelines(n)]);
+  diario.balasMedia = hex(N.balasMedia());
+  const SB = { rng: 46 };
+  diario.gastoBalas = { semilla: SB.rng, valores: Array.from({ length: 200 }, () => N.gastoBalas(SB)), rngFinal: SB.rng };
+  // decir: más líneas de las que caben en el registro (las primeras se caen; el informe las guarda todas), con y sin clase
+  const S = { dia: 0, mudo: false, registro: [], informe: [] }, pasos = [];
+  const CLASES = [[undefined, false], ['', true], ['malo', true], ['bueno', true], [undefined, true], ['evento', true], [null, true]];
+  for (let i = 0; i < N.CONFIG.limites.registro + 7; i++) {
+    const [clase, sePasa] = CLASES[i % CLASES.length], texto = `Línea ${i}: «hola» — ${i % 7} de 7 · “comillas” y \\ barra`;
+    S.dia = 1 + Math.floor(i / 12);
+    if (sePasa) N.decir(S, texto, clase); else N.decir(S, texto);
+    pasos.push([S.dia, texto, clase === undefined ? null : clase, sePasa]);
+  }
+  diario.decir = { limite: N.CONFIG.limites.registro, pasos, registro: JSON.stringify(S.registro), informe: JSON.stringify(S.informe), mudo: [99, 'No se escribe', 'malo', true] };
+  S.mudo = true;
+  N.decir(S, diario.decir.mudo[1], diario.decir.mudo[2]);
+  if (JSON.stringify(S.registro) !== diario.decir.registro || JSON.stringify(S.informe) !== diario.decir.informe) throw new Error('decir escribe con S.mudo');
+}
+
 const esperados = {
   round: paraRound.map(x => [hex(x), hex(Math.round(x))]),
   texto: paraTexto.map(x => [hex(x), String(x)]),
@@ -150,9 +215,12 @@ const esperados = {
   mod: paraMod.map(([a, b]) => [hex(a), hex(b), hex(a % b)]),
   orden,
   mulberry32: tiradas,
-  azar
+  azar,
+  textos,
+  diario
 };
 const destino = path.join(__dirname, '..', 'pruebas', 'esperados-js.json');
 fs.writeFileSync(destino, JSON.stringify(esperados) + '\n');
 console.log(`pruebas/esperados-js.json: round ${esperados.round.length}, texto ${esperados.texto.length}, toFixed ${esperados.toFixed.length}, imul ${esperados.imul.length}, ` +
-  `div ${esperados.div.length}, mod ${esperados.mod.length}, orden ${entrada.length}, mulberry32 ${Object.keys(tiradas).length} × ${tiradas[0].length}, azar ${azar.pasos.length} pasos`);
+  `div ${esperados.div.length}, mod ${esperados.mod.length}, orden ${entrada.length}, mulberry32 ${Object.keys(tiradas).length} × ${tiradas[0].length}, azar ${azar.pasos.length} pasos, ` +
+  `textos (${TABLAS.length} tablas y ${textos.experiencias.length} experiencias), diario (${Object.values(diario).reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0)} casos y ${diario.decir.pasos.length} líneas)`);

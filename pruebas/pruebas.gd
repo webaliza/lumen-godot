@@ -1,7 +1,10 @@
 extends SceneTree
-## Pruebas propias de la G0: los helpers de Js (scripts/core/js.gd) y el azar (scripts/core/azar.gd), contra lo que da
-## JavaScript en las mismas operaciones (pruebas/esperados-js.json, que escribe «node tools/esperados-js.cjs»), y la
-## comprobación del orden de las claves que hace el servidor del núcleo (pruebas/servidor_nucleo.gd).
+## Pruebas propias de la G0: los helpers de Js (scripts/core/js.gd), el azar (scripts/core/azar.gd), los textos
+## (scripts/core/textos.gd) y el diario (scripts/core/diario.gd), contra lo que da JavaScript en las mismas operaciones
+## (pruebas/esperados-js.json, que escribe «node tools/esperados-js.cjs»), y la comprobación del orden de las claves que
+## hace el servidor del núcleo (pruebas/servidor_nucleo.gd).
+## Lo que el núcleo web exporta (CONFIG, el calendario y, tarea a tarea, las reglas) no se prueba aquí: lo compara, llamada
+## a llamada, tools/comparar-godot.cjs.
 ## Uso: godot --headless --path . --script res://pruebas/pruebas.gd
 ## Escribe «OK» y sale con 0 si todo coincide; si no, dice qué falla y sale con 1.
 
@@ -38,6 +41,9 @@ func _init() -> void:
 	_mulberry32(esperados.mulberry32)
 	_rng_inyectado(esperados.mulberry32["46"])
 	_tiradas(esperados.azar)
+	_textos(esperados.textos)
+	_diario(esperados.diario)
+	_fachada()
 	_claves_de_javascript()
 	_cerrar_grupo()
 	if _fallos:
@@ -257,6 +263,123 @@ func _tiradas(azar: Dictionary) -> void:
 	_igual("clamp(2, 0, 3)", Azar.clamp(2, 0, 3), 2)
 	_igual("clamp(0.5, 0, 1)", Azar.clamp(0.5, 0, 1), 0.5)
 	_igual("clamp(1.5, 0, 1)", Azar.clamp(1.5, 0, 1), 1)
+
+
+# ------------------------------- Textos -------------------------------
+
+## Las tablas de textos.ts, que el núcleo web no exporta (salvo EXPERIENCIAS y TAREAS): iguales carácter a carácter y con
+## las claves en el mismo orden.
+func _textos(t: Dictionary) -> void:
+	_empezar("Textos")
+	var clase: Script = Textos
+	for nombre: String in t.tablas:
+		_igual(nombre, Js.json(clase.get(nombre)), Js.json(t.tablas[nombre]))
+	_empezar("Textos.EXPERIENCIAS")
+	var claves := []
+	for e: Array in t.experiencias:
+		var k: String = e[0]
+		claves.append(k)
+		var x: Dictionary = Textos.EXPERIENCIAS.get(k, {})
+		_igual("%s, sus claves" % k, x.keys(), e[1])
+		_igual("%s.f" % k, x.get("f"), e[2])
+		_igual("%s.m" % k, x.get("m"), e[3])
+		if x.get("pasado") is Callable:
+			_igual("%s.pasado de una mujer" % k, x.pasado.call({"g": "f"}), e[4])
+			_igual("%s.pasado de un hombre" % k, x.pasado.call({"g": "m"}), e[5])
+		else:
+			_igual("%s.pasado es una función" % k, false, true)
+	_igual("las experiencias, en su orden", Textos.EXPERIENCIAS.keys(), claves)
+	_empezar("Textos.ao y Textos.le")
+	_igual("ao de una mujer y de un hombre", [Textos.ao({"g": "f"}), Textos.ao({"g": "m"})], t.ao)
+	_igual("le de una mujer y de un hombre", [Textos.le({"g": "f"}), Textos.le({"g": "m"})], t.le)
+
+
+# ------------------------------- Diario -------------------------------
+
+## El número de un caso, de las formas en que le puede llegar al núcleo: con decimales y, si es entero, también como int.
+func _formas(hex: String) -> Array:
+	var x := _num(hex)
+	return [x, int(x)] if x == floorf(x) and absf(x) < 1e15 else [x]
+
+
+## Las funciones de diario.ts (el núcleo web no las exporta), con los casos de tools/esperados-js.cjs.
+func _diario(d: Dictionary) -> void:
+	_empezar("Diario.yNombre")
+	for c: Array in d.yNombre:
+		_igual("yNombre(%s)" % var_to_str(c[0]), Diario.yNombre(c[0]), c[1])
+	_empezar("Diario.lista")
+	for c: Array in d.lista:
+		_igual("lista(%s)" % [c[0]], Diario.lista(c[0]), c[1])
+	_empezar("Diario.sig")
+	for c: Array in d.sig:
+		for n: Variant in _formas(c[0]):
+			_igual("sig(%s)" % var_to_str(n), Diario.sig(n), c[1])
+	_empezar("Diario.pct")
+	for c: Array in d.pct:
+		for x: Variant in _formas(c[0]):
+			_igual("pct(%s)" % var_to_str(x), Diario.pct(x), c[1])
+	_empezar("Diario.coma")
+	for c: Array in d.coma:
+		if c[0] is Dictionary:
+			_igual("coma(%s)" % var_to_str(c[0].s), Diario.coma(c[0].s), c[1])
+		else:
+			for x: Variant in _formas(c[0]):
+				_igual("coma(%s)" % var_to_str(x), Diario.coma(x), c[1])
+	_empezar("Diario.enBalas")
+	for c: Array in d.enBalas:
+		for n: Variant in _formas(c[1]):
+			_igual("enBalas(%s, %s)" % [c[0], var_to_str(n)], float(Diario.enBalas(c[0], n)), _num(c[2]))
+	_igual("enBalas con un entero da un entero", Diario.enBalas("municion", 3), 30)
+	_empezar("Diario.cuanto")
+	for c: Array in d.cuanto:
+		for n: Variant in _formas(c[1]):
+			_igual("cuanto(%s, %s)" % [c[0], var_to_str(n)], Diario.cuanto(c[0], n), c[2])
+	_empezar("Diario.chelines")
+	for c: Array in d.chelines:
+		for n: Variant in _formas(c[0]):
+			_igual("chelines(%s)" % var_to_str(n), Diario.chelines(n), c[1])
+	_empezar("Diario.balasMedia y Diario.gastoBalas")
+	_igual("balasMedia()", Diario.balasMedia(), _num(d.balasMedia))
+	var SB := {"rng": int(d.gastoBalas.semilla)}
+	var tirada := 0
+	for v: float in d.gastoBalas.valores:
+		tirada += 1
+		_igual("gastoBalas, tirada %d" % tirada, Diario.gastoBalas(SB), int(v))
+	_igual("S.rng tras gastoBalas", SB.rng, int(d.gastoBalas.rngFinal))
+
+	_empezar("Diario.decir")
+	var S := {"dia": 0, "mudo": false, "registro": [], "informe": []}
+	for p: Array in d.decir.pasos:
+		S.dia = int(p[0])
+		if p[3]:
+			Diario.decir(S, p[1], p[2])
+		else:
+			Diario.decir(S, p[1])
+	_igual("el registro (se queda con las últimas líneas)", Js.json(S.registro), d.decir.registro)
+	_igual("el informe (las guarda todas)", Js.json(S.informe), d.decir.informe)
+	_igual("líneas en el registro", S.registro.size(), int(d.decir.limite))
+	_igual("líneas en el informe", S.informe.size(), d.decir.pasos.size())
+	_igual("la línea es el mismo diccionario en el registro y en el informe", is_same(S.registro[-1], S.informe[-1]), true)
+	S.mudo = true
+	S.dia = int(d.decir.mudo[0])
+	Diario.decir(S, d.decir.mudo[1], d.decir.mudo[2])
+	_igual("con S.mudo no se escribe en el registro", Js.json(S.registro), d.decir.registro)
+	_igual("con S.mudo no se escribe en el informe", Js.json(S.informe), d.decir.informe)
+	var sin_mudo := {"dia": 4, "registro": [], "informe": []}
+	Diario.decir(sin_mudo, "Hola", "bueno")
+	_igual("sin la clave «mudo» (undefined en JS) se escribe", Js.json(sin_mudo), "{\"dia\":4,\"registro\":[{\"d\":4,\"t\":\"Hola\",\"c\":\"bueno\"}],\"informe\":[{\"d\":4,\"t\":\"Hola\",\"c\":\"bueno\"}]}")
+
+
+# ------------------------------- Lumen -------------------------------
+
+## Los datos que exporta la fachada son los mismos diccionarios que usa el núcleo por dentro (no copias): lo que el
+## comparador cambia en Lumen.CONFIG (la orden «config» del servidor) lo ven las reglas.
+func _fachada() -> void:
+	_empezar("Lumen")
+	_igual("Lumen.CONFIG es Config.CONFIG", is_same(Lumen.CONFIG, Config.CONFIG), true)
+	_igual("Lumen.EXPERIENCIAS es Textos.EXPERIENCIAS", is_same(Lumen.EXPERIENCIAS, Textos.EXPERIENCIAS), true)
+	_igual("Lumen.TAREAS es Textos.TAREAS", is_same(Lumen.TAREAS, Textos.TAREAS), true)
+	_igual("la versión", Config.CONFIG.get("version"), "0.5.1")
 
 
 # ------------------------ el servidor del núcleo ------------------------

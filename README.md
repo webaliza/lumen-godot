@@ -13,11 +13,15 @@ interfaz: solo el núcleo y sus pruebas.
 | `project.godot` | El proyecto de Godot (sin escena principal todavía) |
 | `scripts/core/js.gd` | `Js`: lo que JavaScript hace distinto que GDScript (división, redondeo, ordenación estable, números en los textos…) |
 | `scripts/core/azar.gd` | `Azar`: el generador de la partida y sus tiradas (`azar.ts`) |
+| `scripts/core/config.gd` | `Config`: `CONFIG`, todas las cifras del juego (`config.ts`) |
+| `scripts/core/textos.gd` | `Textos`: nombres, etiquetas y frases fijas (`textos.ts`) |
+| `scripts/core/calendario.gd` | `Calendario`: el año de la partida: fecha, día del barco, estaciones (`calendario.ts`) |
+| `scripts/core/diario.gd` | `Diario`: escribir en el diario y dar forma a lo que se escribe (`diario.ts`) |
 | `scripts/core/lumen.gd` | `Lumen`: la fachada, con los mismos nombres que exporta `src/core/index.ts`; `Lumen.portadas()` dice cuáles están ya |
 | `referencia/lumen-core-web-final.cjs` | El núcleo web compilado (repo web, etiqueta `web-final`). Es la referencia: **no se toca nunca** |
-| `pruebas/pruebas.gd` | Pruebas propias: `Js` y `Azar` contra lo que da Node, y la comprobación de claves del servidor |
+| `pruebas/pruebas.gd` | Pruebas propias: `Js`, `Azar`, `Textos` y `Diario` contra lo que da Node, y la comprobación de claves del servidor |
 | `pruebas/servidor_nucleo.gd` | El «servidor del núcleo»: Godot sin ventana que ejecuta lo que le pide el comparador |
-| `tools/esperados-js.cjs` | Escribe `pruebas/esperados-js.json`: los valores de JavaScript para las pruebas |
+| `tools/esperados-js.cjs` | Escribe `pruebas/esperados-js.json`: los valores de JavaScript para las pruebas (los de textos y diario, sacados del núcleo web compilado) |
 | `tools/comparar-godot.cjs` | El comparador: núcleo web (A) frente al de Godot (B), llamada a llamada |
 | `tools/probar-servidor.cjs` | Prueba el servidor del núcleo por su tubería: cómo lee las líneas y qué contesta cuando algo va mal |
 | `docs/fallos-heredados.md` | Fallos del original que se conservan a propósito |
@@ -59,13 +63,15 @@ con las claves desordenadas, y mira lo que contesta. Escribe `OK (… comprobaci
 node tools/comparar-godot.cjs [--semillas N] [--hasta-no-portada] [--espera S]
 ```
 
-Juega partidas al azar con el núcleo web y, por cada llamada, le pide lo mismo al servidor del núcleo de Godot; compara lo
-devuelto y el estado entero de la partida. Sale con 0 si todo es idéntico, con 1 (y la primera diferencia) si no, y con 2 si
+Compara lo que exportan los dos núcleos (nombres, tipos y datos: `CONFIG`, `TAREAS`…), juega partidas al azar con el núcleo
+web y, por cada llamada, le pide lo mismo al servidor del núcleo de Godot (compara lo devuelto y el estado entero de la
+partida), y recorre el calendario día a día. Sale con 0 si todo es idéntico, con 1 (y la primera diferencia) si no, y con 2 si
 no puede arrancar o el servidor deja de contestar. Rehace él solo la caché de clases de Godot si hace falta.
 
 - `--semillas N`: cuántas partidas (por defecto, 200).
-- `--hasta-no-portada`: mientras el port no esté completo, una partida que pide una función que `Lumen` todavía no tiene se
-  deja ahí y cuenta como «cubierta hasta <esa función>», sin fallo. Sin la opción, eso es una diferencia.
+- `--hasta-no-portada`: mientras el port no esté completo, lo que `Lumen` todavía no tiene no cuenta como fallo: las
+  exportaciones que faltan salen en una lista («sin portar») y una partida que pide una función que falta se deja ahí y
+  cuenta como «cubierta hasta <esa función>». Sin la opción, todo eso son diferencias.
 - `--espera S`: segundos que se espera cada respuesta del servidor (por defecto, 30). Si una no llega (un bucle sin fin en
   el núcleo portado, por ejemplo), dice a qué orden no ha contestado y sale con 2.
 
