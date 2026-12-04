@@ -84,3 +84,36 @@ diferencia. (El mecanismo está puesto por si alguna vez hiciera falta: a una ex
 - **Por qué se deja:** cambiarlo cambiaría qué nombres salen (la lista de nombres libres es de donde tira `pick`), y con
   ello todas las partidas en las que haya alguien en el muelle. `Refugiados.crearRefugiado` hace lo mismo (lo prueba el
   escenario «nombres agotados» de `pruebas/pruebas.gd`). Anotado en la tarea 3 de la G0.
+
+## Lo que no se ha copiado
+
+Cosas que el núcleo web hace por ser JavaScript y que el núcleo en GDScript **no** repite. Ninguna se alcanza jugando ni
+con el comparador (la interfaz y el piloto pasan siempre lo que las funciones esperan); se apuntan para que conste dónde
+los dos núcleos no contestan lo mismo.
+
+### A. `accionReparar` (dia.ts): una «estructura» que no existe, pero que JavaScript encuentra
+
+- **Dónde:** `accionReparar(S, estructura)`, en `src/core/dia.ts`: `if (!puedeActuar(S) || !(estructura in ESTRUCTURA)) return false;`.
+  (El mismo `in ESTRUCTURA` está en `motivoAccion`, en `src/core/noche.ts`.)
+- **Qué pasa en el original:** `in` también da por buenas las claves que todo objeto de JavaScript hereda (`toString`,
+  `constructor`, `valueOf`…). Con una de ellas la acción sigue adelante: gasta 2 de materiales y una acción, deja en el
+  estado `S.toString = NaN` y escribe en el diario «Clavas tablones en function toString() { [native code] } hasta que
+  te sangran los nudillos. +15.». Devuelve `true`.
+- **Cómo se reproduce:** de día y con materiales, `accionReparar(S, 'toString')`.
+- **Qué hace el port:** `Dia.accionReparar` solo acepta las tres claves de `Textos.ESTRUCTURA` (vallas, puertas, torre);
+  con cualquier otra cosa devuelve `false` y no toca nada. Es lo que hace el original con todo lo demás que no es una
+  estructura («tejado», «», `null`, 0…; lo prueba `pruebas/pruebas.gd`). Anotado en la tarea 4 de la G0.
+
+### B. Argumentos de otro tipo que JavaScript convierte (dia.ts y eventos.ts)
+
+- `resolverLlegada(S, acoger)`: el original acoge con cualquier valor «verdadero» de JavaScript, y eso incluye una lista
+  o un objeto vacíos (`[]`, `{}`); en GDScript una lista y un diccionario vacíos valen por «no». Con `true`/`false`,
+  números, textos y `null`, los dos contestan lo mismo (probado).
+- `fijarLuz(S, nivel)`: el original redondea lo que llegue (`Math.round(null)` es 0, `Math.round('2')` es 2); el port
+  espera un número (con otra cosa, Godot da un error).
+- `elegirEvento(S, i)`: en el original, `i = '0'` (un texto) encuentra la opción 0, pero luego no es «la 0» ni «la 1»
+  para el evento (compara con `===`) y se toma por la última; el port contesta `false`, como con cualquier índice que
+  no existe. Con números (también negativos, con decimales o fuera de la lista) y con `null`, los dos contestan lo mismo
+  (probado).
+
+Anotado en la tarea 4 de la G0.

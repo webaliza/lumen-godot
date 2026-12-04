@@ -17,6 +17,9 @@ static func portadas() -> PackedStringArray:
 		"tareasDe", "describirTarea", "rendimientoTarea", "textoRendimiento", "notaDe", "personas", "camasLibres", "eficacia",
 		"examinar", "echar", "asignarTarea", "herir", "sanar", "morder", "ponerCuarentena", "curarConMedicina",
 		"newGame", "puntuacion", "resumenPartida",
+		"morning", "continuarParte", "resolverLlegada", "hacerSitio", "esDiaDeBarco", "penaRechazo", "costeApagada",
+		"empezarDia", "nivelMaximo", "fijarLuz", "accionReparar", "accionLampara", "accionPescar", "accionAgua", "accionRebuscar", "accionHablar",
+		"EVENTS", "elegirEvento",
 	])
 
 
@@ -140,3 +143,82 @@ static func puntuacion(S: Dictionary) -> float:
 
 static func resumenPartida(S: Dictionary, fecha: Variant = null) -> Dictionary:
 	return Partida.resumenPartida(S, fecha)
+
+
+# ------------------------------ día ------------------------------
+# Lo que puede llegar de cualquier manera desde fuera (acoger, un id, una estructura, un nivel de luz) es Variant: la
+# función contesta que no, como en el original, en vez de dar un error de Godot.
+
+static func morning(S: Dictionary) -> Dictionary:
+	return Dia.morning(S)
+
+
+static func continuarParte(S: Dictionary) -> Dictionary:
+	return Dia.continuarParte(S)
+
+
+static func resolverLlegada(S: Dictionary, acoger: Variant) -> bool:
+	return Dia.resolverLlegada(S, acoger)
+
+
+static func hacerSitio(S: Dictionary, id: Variant) -> bool:
+	return Dia.hacerSitio(S, id)
+
+
+static func esDiaDeBarco(S: Dictionary) -> bool:
+	return Dia.esDiaDeBarco(S)
+
+
+static func penaRechazo(S: Dictionary, r: Dictionary) -> Variant:
+	return Dia.penaRechazo(S, r)
+
+
+static func costeApagada(S: Dictionary) -> Variant:
+	return Dia.costeApagada(S)
+
+
+static func empezarDia(S: Dictionary) -> Dictionary:
+	return Dia.empezarDia(S)
+
+
+static func nivelMaximo(S: Dictionary) -> int:
+	return Dia.nivelMaximo(S)
+
+
+static func fijarLuz(S: Dictionary, nivel: Variant) -> int:
+	return Dia.fijarLuz(S, nivel)
+
+
+static func accionReparar(S: Dictionary, estructura: Variant) -> bool:
+	return Dia.accionReparar(S, estructura)
+
+
+static func accionLampara(S: Dictionary) -> bool:
+	return Dia.accionLampara(S)
+
+
+static func accionPescar(S: Dictionary) -> bool:
+	return Dia.accionPescar(S)
+
+
+static func accionAgua(S: Dictionary) -> bool:
+	return Dia.accionAgua(S)
+
+
+static func accionRebuscar(S: Dictionary) -> bool:
+	return Dia.accionRebuscar(S)
+
+
+static func accionHablar(S: Dictionary, id: Variant) -> bool:
+	return Dia.accionHablar(S, id)
+
+
+# ------------------------------ eventos ------------------------------
+
+## La lista de eventos del día: la misma que usa el núcleo por dentro (ver Eventos.EVENTS).
+static var EVENTS: Array[Dictionary]:
+	get: return Eventos.EVENTS
+
+
+static func elegirEvento(S: Dictionary, i: Variant) -> bool:
+	return Eventos.elegirEvento(S, i)

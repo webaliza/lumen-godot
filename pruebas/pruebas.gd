@@ -1,9 +1,10 @@
 extends SceneTree
 ## Pruebas propias de la G0: los helpers de Js (scripts/core/js.gd), el azar (scripts/core/azar.gd), los textos
-## (scripts/core/textos.gd), el diario (scripts/core/diario.gd), los refugiados (scripts/core/refugiados.gd) y la partida
-## (scripts/core/partida.gd), contra lo que da JavaScript en las mismas operaciones (pruebas/esperados-js.json, que
-## escribe «node tools/esperados-js.cjs»), y la comprobación del orden de las claves que hace el servidor del núcleo
-## (pruebas/servidor_nucleo.gd).
+## (scripts/core/textos.gd), el diario (scripts/core/diario.gd), los refugiados (scripts/core/refugiados.gd), la partida
+## (scripts/core/partida.gd), el día (scripts/core/dia.gd) y los eventos (scripts/core/eventos.gd), con lo que el día usa
+## ya de la noche y del barco (scripts/core/noche.gd y barco.gd), contra lo que da JavaScript en las mismas operaciones
+## (pruebas/esperados-js.json, que escribe «node tools/esperados-js.cjs»), y la comprobación del orden de las claves que
+## hace el servidor del núcleo (pruebas/servidor_nucleo.gd).
 ## Lo que el núcleo web exporta (CONFIG, el calendario y, tarea a tarea, las reglas) lo compara además, llamada a llamada,
 ## tools/comparar-godot.cjs; aquí se prueba lo que ese comparador no ve o todavía no alcanza.
 ## Uso: godot --headless --path . --script res://pruebas/pruebas.gd
@@ -14,13 +15,21 @@ const DOS_32 := 4294967296.0
 const DETALLES_POR_GRUPO := 5   # fallos que se escriben de cada grupo (el resto solo se cuenta)
 const Servidor := preload("res://pruebas/servidor_nucleo.gd")   # solo por su función «static» claves_mal y su Oreja: no se arranca
 const CONTEXTO := 70   # caracteres que se enseñan a cada lado de la primera diferencia entre dos textos largos
-## Las funciones de partida.ts (las demás de los escenarios son de refugiados.ts).
+## De qué archivo es cada función de los escenarios (las que no están aquí son de refugiados.ts).
 const DE_PARTIDA := ["newGame", "puntuacion", "terminar", "resumenPartida", "cambiarRep"]
+const DE_DIA := ["morning", "decirFecha", "mayuscula", "efectosEstacion", "rendimientoAccion", "rendimientoEstacion", "costeApagada", "naufragio",
+	"cierreTransformado", "parteDeLaManana", "probLlegadas", "generarLlegadas", "continuarParte", "siguienteLlegada", "esDiaDeBarco", "penaRechazo",
+	"resolverLlegada", "hacerSitio", "empezarDia", "nivelMaximo", "fijarLuz", "puedeActuar", "accionReparar", "accionLampara", "accionPescar", "accionAgua",
+	"accionRebuscar", "accionHablar", "accionCurarGuardian"]
+const DE_EVENTOS := ["adultosDentro", "candidatosFiebre", "probEventoHostil", "tirarEvento", "elegirEvento", "trasEvento"]
+const DE_NOCHE := ["estructuraMasDebil", "quienHace", "tareaImposible", "revisarTareas"]
+const DE_BARCO := ["llegaBarco"]
 
 var _total := 0
 var _fallos := 0
 var _grupo := ""
 var _fallos_del_grupo := 0
+var _cifras := {}   # las cifras de CONFIG que ha cambiado el escenario en curso, como estaban: ruta con puntos → [ruta, valor]
 
 
 func _init() -> void:
@@ -51,6 +60,7 @@ func _init() -> void:
 	_textos(esperados.textos)
 	_diario(esperados.diario)
 	_partida(esperados.partida)
+	_eventos(esperados.eventos)
 	_fachada()
 	_claves_de_javascript()
 	_empezar("Godot")
@@ -521,8 +531,35 @@ func _partida(p: Dictionary) -> void:
 		_escenario(e)
 
 
+## La clase que tiene esa función (las del núcleo son «static»: se llaman por su script).
+func _clase_de(fn: String) -> Script:
+	if fn in DE_PARTIDA: return Partida
+	if fn in DE_DIA: return Dia
+	if fn in DE_EVENTOS: return Eventos
+	if fn in DE_NOCHE: return Noche
+	if fn in DE_BARCO: return Barco
+	return Refugiados
+
+
+## Donde está, en CONFIG, la cifra de esa ruta: el diccionario que la tiene (la última clave de la ruta es la suya).
+func _en_config(ruta: Array) -> Dictionary:
+	var d: Dictionary = Config.CONFIG
+	for i in ruta.size() - 1:
+		d = d[ruta[i]]
+	return d
+
+
 func _escenario(e: Dictionary) -> void:
 	_empezar("escenario «%s»" % e.nombre)
+	_pasos_del_escenario(e)
+	# Pase lo que pase (también si el escenario se corta por un fallo), el azar y las cifras quedan como estaban
+	Azar.usarRng(null)
+	for clave: String in _cifras:
+		_en_config(_cifras[clave][0])[_cifras[clave][0][-1]] = _cifras[clave][1]
+	_cifras.clear()
+
+
+func _pasos_del_escenario(e: Dictionary) -> void:
 	var clase_partida: Script = Partida
 	var clase_refugiados: Script = Refugiados
 	var fachada: Script = Lumen
@@ -556,14 +593,35 @@ func _escenario(e: Dictionary) -> void:
 				S[p[1]].append(r)
 				bien = _mismo_texto(que + ", lo creado", _como_js(r), p[3])
 				_aplicar(esperada, p[4])
+			"rng":   # se inyecta un generador: primero da esos valores y después los de mulberry32(semilla); con null, se quita
+				que = "paso %d, generador inyectado" % n
+				if p[1] == null:
+					Azar.usarRng(null)
+				else:
+					var cola: Array = p[1].map(_num)
+					var g := Azar.mulberry32(int(p[2]))
+					Azar.usarRng(func() -> float: return cola.pop_front() if not cola.is_empty() else g.call())
+			"config":   # se cambia una cifra de CONFIG (al acabar el escenario vuelve a ser la que era)
+				que = "paso %d, CONFIG.%s = %s" % [n, ".".join(p[1]), _como_js(_valor(p[2]))]
+				var d := _en_config(p[1])
+				if not _cifras.has(".".join(p[1])):
+					_cifras[".".join(p[1])] = [p[1], d[p[1][-1]]]
+				d[p[1][-1]] = _valor(p[2])
 			_:
 				var fn: String = p[0]
 				que = "paso %d, %s(%s)" % [n, fn, ", ".join(p[2].map(func(a: Variant) -> String: return _como_js(a)))]
-				var clase: Script = fachada if n % 2 == 1 and Lumen.portadas().has(fn) else (clase_partida if fn in DE_PARTIDA else clase_refugiados)
 				var args: Array = [S] if p[1] else []
 				for a: Variant in p[2]:
 					args.append(_argumento(S, a))
-				var ret: Variant = clase.callv(fn, args)
+				var ret: Variant
+				if fn == "condicionesDeEventos":   # la condición de cada evento, en su orden
+					ret = Eventos.EVENTS.map(func(ev: Dictionary) -> Variant: return ev.condicion.call(S))
+				elif fn == "eventoFn":   # una función de un evento, llamada directamente: (S, id, cuál, …sus argumentos)
+					var ev: Dictionary = Eventos.EVENTS.filter(func(x: Dictionary) -> bool: return x.id == args[1])[0]
+					ret = ev[args[2]].callv([S] + args.slice(3))
+				else:
+					var clase: Script = fachada if n % 2 == 1 and Lumen.portadas().has(fn) else _clase_de(fn)
+					ret = clase.callv(fn, args)
 				bien = _mismo_texto(que + ", lo devuelto", "(el estado)" if ret is Dictionary and is_same(ret, S) else _como_js(ret), p[3])
 				if p.size() > 5:
 					_igual(que + ": devuelve el refugiado de la partida, no una copia", is_same(ret, _refugiado(S, int(p[5]))), true)
@@ -577,6 +635,25 @@ func _escenario(e: Dictionary) -> void:
 	_igual("las claves del estado al final, en su orden", S.keys(), e.clavesFinal)
 
 
+## eventos.ts: EVENTS tiene los mismos eventos, en el mismo orden y con las mismas claves; las que en JavaScript son
+## funciones (todas menos id, titulo y hostil) son aquí Callables. Lo que hacen lo prueban los escenarios.
+func _eventos(esperados: Array) -> void:
+	_empezar("Eventos.EVENTS")
+	_igual("cuántos eventos", Eventos.EVENTS.size(), esperados.size())
+	for i in mini(Eventos.EVENTS.size(), esperados.size()):
+		var e: Dictionary = Eventos.EVENTS[i]
+		_igual("el evento %d" % i, e.get("id"), esperados[i][0])
+		_igual("%s: sus claves, en su orden" % esperados[i][0], e.keys(), esperados[i][1])
+		_igual("%s: las claves son textos" % esperados[i][0], e.keys().all(func(k: Variant) -> bool: return typeof(k) == TYPE_STRING), true)
+		for k: Variant in e:
+			if k in ["id", "titulo"]:
+				_igual("%s.%s es un texto" % [esperados[i][0], k], typeof(e[k]), TYPE_STRING)
+			elif k == "hostil":
+				_igual("%s.hostil es un sí o no" % esperados[i][0], typeof(e[k]), TYPE_BOOL)
+			else:
+				_igual("%s.%s es una función" % [esperados[i][0], k], e[k] is Callable and e[k].is_valid(), true)
+
+
 # ------------------------------- Lumen -------------------------------
 
 ## Los datos que exporta la fachada son los mismos diccionarios que usa el núcleo por dentro (no copias): lo que el
@@ -586,6 +663,7 @@ func _fachada() -> void:
 	_igual("Lumen.CONFIG es Config.CONFIG", is_same(Lumen.CONFIG, Config.CONFIG), true)
 	_igual("Lumen.EXPERIENCIAS es Textos.EXPERIENCIAS", is_same(Lumen.EXPERIENCIAS, Textos.EXPERIENCIAS), true)
 	_igual("Lumen.TAREAS es Textos.TAREAS", is_same(Lumen.TAREAS, Textos.TAREAS), true)
+	_igual("Lumen.EVENTS es Eventos.EVENTS", is_same(Lumen.EVENTS, Eventos.EVENTS), true)
 	_igual("la versión", Config.CONFIG.get("version"), "0.5.1")
 
 

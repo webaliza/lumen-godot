@@ -19,6 +19,8 @@
 //   R · Refugiados y partida, llamada a llamada (este bloque no está en el original): las funciones de refugiados.ts y
 //       partida.ts que exporta el núcleo, sobre una partida recién creada. El piloto del bloque A llama a casi todas,
 //       pero con la partida ya en marcha; a herir, sanar y morder no las llama nunca directamente.
+//       Al final de cada partida, lo del día del guardián que el piloto todavía no alcanza (empezarDia, costeApagada,
+//       accionReparar y accionLampara), con el estado puesto a mano («fijar»).
 //   B · Simulaciones: pendiente de que se porten sus funciones (se copia de comparar.cjs).
 //   D · Calendario y campaña. De momento, el calendario: fecha, diaDelBarco y esFinDeAnio día a día durante dos años
 //       largos, y factorEstacion. El resto (runSimCampana, las partidas con la horda sin crecer y el día fabricado de
@@ -529,6 +531,15 @@ async function bloqueRefugiados() {
       if (semilla % 2) await llamar('ponerCuarentena', [id, false]);
       await llamar('echar', [999]); await llamar('echar', [id]); await llamar('echar', [id]);
       await llamar('personas'); await llamar('camasLibres'); await llamar('puntuacion'); await llamar('resumenPartida');
+      // Y lo del día del guardián que el piloto del bloque A todavía no alcanza (antes pide la previsión de la noche, que
+      // no está portada): con cosas rotas, para que reparar tenga qué hacer. El estado se pone en B con «fijar».
+      SA.vallas = 40 + semilla; SA.torre = 100 - (semilla % 3) * 10; SA.lampara = 96 - semilla * 3; SA.materiales = semilla % 7;
+      SA.apagadasCapitulo = semilla % 5; SA.guardian.heridoDias = semilla % 3; SA.luz = 4;
+      await godot({ op: 'fijar', estado: SA });
+      await llamar('costeApagada'); await llamar('accionLampara');   // todavía no es de día: no se puede
+      await llamar('empezarDia'); await llamar('nivelMaximo');
+      for (const e of ['vallas', 'torre', 'tejado', 'puertas']) await llamar('accionReparar', [e]);
+      await llamar('accionLampara'); await llamar('accionLampara');
     }
   } catch (e) {
     if (!(e instanceof NoPortada)) throw e;
