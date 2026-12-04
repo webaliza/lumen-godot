@@ -1,17 +1,21 @@
 extends SceneTree
 ## Pruebas propias de la G0: los helpers de Js (scripts/core/js.gd), el azar (scripts/core/azar.gd), los textos
-## (scripts/core/textos.gd) y el diario (scripts/core/diario.gd), contra lo que da JavaScript en las mismas operaciones
-## (pruebas/esperados-js.json, que escribe «node tools/esperados-js.cjs»), y la comprobación del orden de las claves que
-## hace el servidor del núcleo (pruebas/servidor_nucleo.gd).
-## Lo que el núcleo web exporta (CONFIG, el calendario y, tarea a tarea, las reglas) no se prueba aquí: lo compara, llamada
-## a llamada, tools/comparar-godot.cjs.
+## (scripts/core/textos.gd), el diario (scripts/core/diario.gd), los refugiados (scripts/core/refugiados.gd) y la partida
+## (scripts/core/partida.gd), contra lo que da JavaScript en las mismas operaciones (pruebas/esperados-js.json, que
+## escribe «node tools/esperados-js.cjs»), y la comprobación del orden de las claves que hace el servidor del núcleo
+## (pruebas/servidor_nucleo.gd).
+## Lo que el núcleo web exporta (CONFIG, el calendario y, tarea a tarea, las reglas) lo compara además, llamada a llamada,
+## tools/comparar-godot.cjs; aquí se prueba lo que ese comparador no ve o todavía no alcanza.
 ## Uso: godot --headless --path . --script res://pruebas/pruebas.gd
 ## Escribe «OK» y sale con 0 si todo coincide; si no, dice qué falla y sale con 1.
 
 const RUTA := "res://pruebas/esperados-js.json"
 const DOS_32 := 4294967296.0
 const DETALLES_POR_GRUPO := 5   # fallos que se escriben de cada grupo (el resto solo se cuenta)
-const Servidor := preload("res://pruebas/servidor_nucleo.gd")   # solo por su función «static» claves_mal: no se arranca
+const Servidor := preload("res://pruebas/servidor_nucleo.gd")   # solo por su función «static» claves_mal y su Oreja: no se arranca
+const CONTEXTO := 70   # caracteres que se enseñan a cada lado de la primera diferencia entre dos textos largos
+## Las funciones de partida.ts (las demás de los escenarios son de refugiados.ts).
+const DE_PARTIDA := ["newGame", "puntuacion", "terminar", "resumenPartida", "cambiarRep"]
 
 var _total := 0
 var _fallos := 0
@@ -29,6 +33,9 @@ func _init() -> void:
 		print("No se puede leer %s." % RUTA)
 		quit(1)
 		return
+	# Un error de script no corta a quien llama (la función devuelve null y se sigue): se cuentan, y si hay alguno, es un fallo
+	var oreja := Servidor.Oreja.new()
+	OS.add_logger(oreja)
 	_division(esperados.div)
 	_redondeo(esperados.round)
 	_resto(esperados.mod)
@@ -43,8 +50,12 @@ func _init() -> void:
 	_tiradas(esperados.azar)
 	_textos(esperados.textos)
 	_diario(esperados.diario)
+	_partida(esperados.partida)
 	_fachada()
 	_claves_de_javascript()
+	_empezar("Godot")
+	_igual("errores de Godot durante las pruebas (están más arriba)", oreja.errores, 0)
+	OS.remove_logger(oreja)
 	_cerrar_grupo()
 	if _fallos:
 		print("FALLAN %d de %d comprobaciones" % [_fallos, _total])
@@ -368,6 +379,202 @@ func _diario(d: Dictionary) -> void:
 	var sin_mudo := {"dia": 4, "registro": [], "informe": []}
 	Diario.decir(sin_mudo, "Hola", "bueno")
 	_igual("sin la clave «mudo» (undefined en JS) se escribe", Js.json(sin_mudo), "{\"dia\":4,\"registro\":[{\"d\":4,\"t\":\"Hola\",\"c\":\"bueno\"}],\"informe\":[{\"d\":4,\"t\":\"Hola\",\"c\":\"bueno\"}]}")
+
+
+# ----------------------- Refugiados y Partida -----------------------
+
+## v como lo escribe JSON.stringify de JavaScript: las claves en su orden y los números como en un texto de JavaScript
+## («3», no «3.0»; «0.30000000000000004»). Así se compara con un texto que ha escrito Node.
+func _como_js(v: Variant) -> String:
+	match typeof(v):
+		TYPE_NIL:
+			return "null"
+		TYPE_BOOL:
+			return "true" if v else "false"
+		TYPE_INT, TYPE_FLOAT:
+			return Js.texto(v)
+		TYPE_STRING:
+			return JSON.stringify(v)
+		TYPE_ARRAY:
+			var partes := PackedStringArray()
+			for x: Variant in v:
+				partes.append(_como_js(x))
+			return "[" + ",".join(partes) + "]"
+		TYPE_DICTIONARY:
+			var partes := PackedStringArray()
+			for k: Variant in v:
+				partes.append((JSON.stringify(k) if k is String else "¿clave %s?" % type_string(typeof(k))) + ":" + _como_js(v[k]))
+			return "{" + ",".join(partes) + "}"
+	return "¿%s?" % type_string(typeof(v))
+
+
+## Dos textos largos tienen que ser iguales; si no, se enseña el trozo donde empiezan a diferir.
+func _mismo_texto(que: String, obtenido: String, esperado: String) -> bool:
+	_total += 1
+	if obtenido == esperado:
+		return true
+	_fallos += 1
+	_fallos_del_grupo += 1
+	if _fallos_del_grupo <= DETALLES_POR_GRUPO:
+		var i := 0
+		while i < obtenido.length() and i < esperado.length() and obtenido[i] == esperado[i]:
+			i += 1
+		var desde := maxi(0, i - CONTEXTO)
+		print("  FALLA %s · %s (difieren en el carácter %d):\n      sale       …%s\n      se espera  …%s" % [_grupo, que, i, obtenido.substr(desde, 2 * CONTEXTO), esperado.substr(desde, 2 * CONTEXTO)])
+	return false
+
+
+## Un valor del archivo como lo espera el núcleo: los enteros como int y los {"f64": hex} como el número que son.
+func _valor(v: Variant) -> Variant:
+	match typeof(v):
+		TYPE_FLOAT:
+			return int(v)   # en el archivo, los números con decimales no van como números
+		TYPE_ARRAY:
+			return v.map(_valor)
+		TYPE_DICTIONARY:
+			if v.size() == 1 and v.get("f64") is String:
+				return _num(v.f64)
+			var d := {}
+			for k: Variant in v:
+				d[k] = _valor(v[k])
+			return d
+	return v
+
+
+## El refugiado con ese id (en el faro, en la puerta o en el muelle), o null.
+func _refugiado(S: Dictionary, id: Variant) -> Variant:
+	for lista: String in ["refugiados", "llegadas", "muelle"]:
+		for r: Dictionary in S[lista]:
+			if r.get("id") == id:
+				return r
+	return null
+
+
+## Un argumento de un paso: {ref: id} es ese refugiado de la partida; {refs: […]}, una lista de ellos; lo demás, un valor.
+func _argumento(S: Dictionary, a: Variant) -> Variant:
+	if a is Dictionary and a.size() == 1 and a.has("ref"):
+		return _refugiado(S, _valor(a.ref))
+	if a is Dictionary and a.size() == 1 and a.has("refs"):
+		return a.refs.map(func(id: Variant) -> Variant: return null if id == null else _refugiado(S, _valor(id)))
+	return _valor(a)
+
+
+## El estado clave a clave, como texto de JavaScript; las listas, elemento a elemento («refugiados#0»…) y con su largo
+## («refugiados#n»). Igual que la «foto» de tools/esperados-js.cjs.
+func _foto(S: Dictionary) -> Dictionary:
+	var f := {}
+	for k: String in S:
+		if S[k] is Array:
+			f[k + "#n"] = str(S[k].size())
+			for i in S[k].size():
+				f["%s#%d" % [k, i]] = _como_js(S[k][i])
+		else:
+			f[k] = _como_js(S[k])
+	return f
+
+
+## Apunta en la foto esperada lo que cambia con un paso (null: esa entrada desaparece).
+func _aplicar(esperada: Dictionary, cambios: Dictionary) -> void:
+	for k: String in cambios:
+		if cambios[k] == null:
+			esperada.erase(k)
+		else:
+			esperada[k] = cambios[k]
+
+
+## El estado tiene que ser, entrada a entrada, el de la foto esperada. Dice la primera que no coincide.
+func _mismo_estado(que: String, S: Dictionary, esperada: Dictionary) -> bool:
+	var foto := _foto(S)
+	for k: String in foto:
+		if not esperada.has(k):
+			return _mismo_texto("%s: el estado, en %s" % [que, k], foto[k], "(no existe)")
+		if foto[k] != esperada[k]:
+			return _mismo_texto("%s: el estado, en %s" % [que, k], foto[k], esperada[k])
+	for k: String in esperada:
+		if not foto.has(k):
+			return _mismo_texto("%s: el estado, en %s" % [que, k], "(no existe)", esperada[k])
+	_total += 1
+	return true
+
+
+## refugiados.ts y partida.ts: las partidas nuevas y los escenarios de tools/esperados-js.cjs (allí está el formato).
+## Lo que Lumen exporta se llama un paso sí y otro no por la fachada, y así se prueba también; lo demás, en su clase.
+func _partida(p: Dictionary) -> void:
+	_empezar("Partida.newGame")
+	var clase_partida: Script = Partida
+	var fachada: Script = Lumen
+	for c: Array in p.nuevas:
+		var que := "newGame(%s)" % ", ".join(c[0].map(func(a: Variant) -> String: return _como_js(_valor(a))))
+		for clase: Script in [clase_partida, fachada]:
+			var S: Variant = clase.callv("newGame", c[0].map(_valor))
+			_mismo_texto(que, _como_js(S), c[1])
+			if S is Dictionary:
+				_igual(que + ": S.semilla y S.rng son enteros", [typeof(S.semilla), typeof(S.rng)], [TYPE_INT, TYPE_INT])
+	# Sin nadie dentro al empezar no hay ninguna tirada, y se ve cómo nace S.rng: la semilla sin signo (o 1 si es 0)
+	var adultos_al_empezar: int = Config.CONFIG.inicio.refugiadosAdultos
+	Config.CONFIG.inicio.refugiadosAdultos = 0
+	for c: Array in p.sinNadie:
+		_mismo_texto("sin nadie dentro, newGame(%d)" % c[0][0], _como_js(Partida.newGame(int(c[0][0]), c[0][1])), c[1])
+	Config.CONFIG.inicio.refugiadosAdultos = adultos_al_empezar
+	_igual("dos partidas nuevas no comparten nada", is_same(Partida.newGame(1).stats, Partida.newGame(1).stats) or is_same(Partida.newGame(1).hoy, Partida.newGame(1).hoy), false)
+	for e: Dictionary in p.escenarios:
+		_escenario(e)
+
+
+func _escenario(e: Dictionary) -> void:
+	_empezar("escenario «%s»" % e.nombre)
+	var clase_partida: Script = Partida
+	var clase_refugiados: Script = Refugiados
+	var fachada: Script = Lumen
+	var S: Dictionary = clase_partida.callv("newGame", e.nueva.map(_valor))
+	_igual("las claves del estado nuevo, en su orden", S.keys(), e.claves)
+	var esperada := {}
+	_aplicar(esperada, e.inicio)
+	if not _mismo_estado("newGame", S, esperada):
+		return
+	var n := 0
+	for p: Array in e.pasos:
+		n += 1
+		var que := ""
+		var bien := true
+		match p[0]:
+			"=":   # se pone a mano un valor en el estado
+				que = "paso %d, S.%s = %s" % [n, ".".join(p[1].map(func(k: Variant) -> String: return _como_js(k))), _como_js(_valor(p[2]))]
+				var donde: Variant = S
+				for i in p[1].size():
+					var k: Variant = int(p[1][i]) if donde is Array else p[1][i]
+					if i < p[1].size() - 1:
+						donde = donde[k]
+					else:
+						donde[k] = _valor(p[2])
+				_aplicar(esperada, p[3])
+			"+":   # S[lista].push(crearRefugiado(S, opciones))
+				que = "paso %d, crearRefugiado(%s) a %s" % [n, ", ".join(p[2].map(func(a: Variant) -> String: return _como_js(a))), p[1]]
+				var args: Array = [S]
+				args.append_array(p[2].map(_valor))
+				var r: Variant = clase_refugiados.callv("crearRefugiado", args)
+				S[p[1]].append(r)
+				bien = _mismo_texto(que + ", lo creado", _como_js(r), p[3])
+				_aplicar(esperada, p[4])
+			_:
+				var fn: String = p[0]
+				que = "paso %d, %s(%s)" % [n, fn, ", ".join(p[2].map(func(a: Variant) -> String: return _como_js(a)))]
+				var clase: Script = fachada if n % 2 == 1 and Lumen.portadas().has(fn) else (clase_partida if fn in DE_PARTIDA else clase_refugiados)
+				var args: Array = [S] if p[1] else []
+				for a: Variant in p[2]:
+					args.append(_argumento(S, a))
+				var ret: Variant = clase.callv(fn, args)
+				bien = _mismo_texto(que + ", lo devuelto", "(el estado)" if ret is Dictionary and is_same(ret, S) else _como_js(ret), p[3])
+				if p.size() > 5:
+					_igual(que + ": devuelve el refugiado de la partida, no una copia", is_same(ret, _refugiado(S, int(p[5]))), true)
+				if fn == "resumenPartida" and ret is Dictionary and ret.get("diario") is Array:
+					# diario: S.diario.slice() — otra lista, con las mismas notas dentro
+					_igual(que + ": el diario del resumen es otra lista", is_same(ret.diario, S.diario), false)
+					_igual(que + ": con las mismas notas", ret.diario.size() == S.diario.size() and (ret.diario.is_empty() or is_same(ret.diario[0], S.diario[0])), true)
+				_aplicar(esperada, p[4])
+		if not _mismo_estado(que, S, esperada) or not bien:
+			return   # a partir de aquí la partida ya es otra: no se sigue
+	_igual("las claves del estado al final, en su orden", S.keys(), e.clavesFinal)
 
 
 # ------------------------------- Lumen -------------------------------

@@ -16,6 +16,9 @@
 //       tiradas de cada una).
 //   A · Partidas al azar paso a paso: tras cada llamada se comparan el valor devuelto y el estado entero. La mitad se
 //       juega en modo campaña y la otra mitad en el infinito.
+//   R · Refugiados y partida, llamada a llamada (este bloque no está en el original): las funciones de refugiados.ts y
+//       partida.ts que exporta el núcleo, sobre una partida recién creada. El piloto del bloque A llama a casi todas,
+//       pero con la partida ya en marcha; a herir, sanar y morder no las llama nunca directamente.
 //   B · Simulaciones: pendiente de que se porten sus funciones (se copia de comparar.cjs).
 //   D · Calendario y campaña. De momento, el calendario: fecha, diaDelBarco y esFinDeAnio día a día durante dos años
 //       largos, y factorEstacion. El resto (runSimCampana, las partidas con la horda sin crecer y el día fabricado de
@@ -469,6 +472,72 @@ async function bloqueAzar() {
   console.log(`    eventos (${Object.keys(eventos).length} de ${A.EVENTS.length}): ` + cuenta(eventos));
 }
 
+/* ------------------------------- bloque R -------------------------------- */
+let refugiadosHasta = null;   // con --hasta-no-portada: la función en la que se ha quedado el bloque R, si le falta alguna
+async function bloqueRefugiados() {
+  donde.bloque = 'R · refugiados y partida, llamada a llamada';
+  const antes = llamadas, PARTIDAS = Math.min(SEMILLAS, 30);
+  let SA = null;
+  /** Como el «llamar» del bloque A: la misma función en los dos núcleos, y se comparan lo devuelto y los dos estados. */
+  async function llamar(nombre, lista, conEstado) {
+    lista = lista || [];
+    const accion = `${nombre}(${lista.map(mostrar).join(', ')})`;
+    const xs = lista.map(x => (typeof x === 'function' ? x(SA) : x));
+    const rA = probar(() => (conEstado === false ? A[nombre](...xs) : A[nombre](SA, ...xs)));
+    const rB = await godot({ op: 'llamar', fn: nombre, args: lista.map(x => (typeof x === 'function' ? { ref: x.id } : x)), conEstado: conEstado !== false });
+    if (rB.noPortada) noPortada(accion, rB.noPortada);
+    contar(nombre);
+    const excepcion = !!(rA && rA.excepcion);
+    if (excepcion || rB.error) fallo(accion, 'valor devuelto', ser(excepcion ? rA : sinUndefined(rA)), ser(rB.error ? '(error en Godot)' : rB.ret));   // aquí nada debe fallar
+    if ((rA === SA) !== rB.esEstado) fallo(accion, 'valor devuelto', ser(rA === SA ? '(el estado)' : sinUndefined(rA)), ser(rB.esEstado ? '(el estado)' : rB.ret));
+    if (rA !== SA) iguales(accion, 'valor devuelto', ser(sinUndefined(rA)), ser(rB.ret));
+    iguales(accion, 'estado', ser(SA), ser(rB.estado));
+    return rA;
+  }
+  const ref = id => {
+    const f = S => S.refugiados.concat(S.llegadas, S.muelle).find(r => r.id === id) || null;
+    f.etiqueta = 'ref#' + id; f.id = id;
+    return f;
+  };
+  const TAREAS = Object.keys(A.TAREAS).concat('nada');
+  try {
+    for (let semilla = 1; semilla <= PARTIDAS; semilla++) {
+      donde.semilla = semilla;
+      const modo = semilla % 2 ? 'campana' : 'infinito';
+      SA = A.newGame(semilla, modo);
+      const nueva = await godot({ op: 'nueva', semilla, modo });
+      if (nueva.noPortada) noPortada(`newGame(${semilla}, '${modo}')`, nueva.noPortada);
+      contar('newGame');
+      if (nueva.error) fallo(`newGame(${semilla}, '${modo}')`, 'valor devuelto', ser('(el estado)'), ser('(error en Godot)'));
+      iguales(`newGame(${semilla}, '${modo}')`, 'estado', ser(SA), ser(nueva.estado));
+      const id = SA.refugiados[0].id, r = ref(id), nadie = ref(999);
+      await llamar('personas'); await llamar('camasLibres'); await llamar('puntuacion'); await llamar('resumenPartida', ['2026-12-04']);
+      await llamar('notaDe', [r], false); await llamar('eficacia', [r], false);
+      const tareas = await llamar('tareasDe', [r], false);
+      for (const t of TAREAS) {
+        await llamar('describirTarea', [t], false); await llamar('describirTarea', [t, r], false);
+        await llamar('rendimientoTarea', [r, t]); await llamar('textoRendimiento', [r, t]);
+      }
+      await llamar('asignarTarea', [id, tareas[semilla % tareas.length]]); await llamar('asignarTarea', [id, TAREAS[semilla % TAREAS.length]]); await llamar('asignarTarea', [999, 'pescar']);
+      await llamar('herir', semilla % 3 === 0 ? [r] : semilla % 3 === 1 ? [r, null] : [r, 'se ha caído por la escalera']);   // sin causa, sin tocar la moral y con causa
+      await llamar('herir', [r]); await llamar('tareasDe', [r], false);
+      await llamar(semilla % 2 ? 'curarConMedicina' : 'sanar', semilla % 2 ? [id] : [r], semilla % 2 ? undefined : false);
+      await llamar('curarConMedicina', [id]); await llamar('sanar', [r], false);
+      await llamar('examinar', [r]); await llamar('examinar', [nadie]);
+      await llamar('morder', [r]); await llamar('morder', [r]);
+      await llamar('ponerCuarentena', [id, true]); await llamar('ponerCuarentena', [id, true]); await llamar('tareasDe', [r], false);
+      if (semilla % 2) await llamar('ponerCuarentena', [id, false]);
+      await llamar('echar', [999]); await llamar('echar', [id]); await llamar('echar', [id]);
+      await llamar('personas'); await llamar('camasLibres'); await llamar('puntuacion'); await llamar('resumenPartida');
+    }
+  } catch (e) {
+    if (!(e instanceof NoPortada)) throw e;
+    refugiadosHasta = e.nombre;
+  }
+  donde.semilla = null;
+  console.log(`R · refugiados y partida: ${llamadas - antes} llamadas sobre ${PARTIDAS} partidas recién creadas, ` + (refugiadosHasta ? `idénticas hasta donde llega el port\n    cubierto hasta: ${refugiadosHasta}` : 'idénticas'));
+}
+
 /* ------------------------------- bloque B -------------------------------- */
 // Pendiente: se copia de tools/comparar.cjs del repo web cuando estén portadas simularPartida y runSim. Las funciones
 // sin estado se piden con {op: 'llamar', fn, args, conEstado: false, sinEstado: true}.
@@ -511,11 +580,12 @@ async function bloqueCalendario() {
   console.log(`A = ${REFERENCIA}\nB = Godot (${GODOT})`);
   await bloqueExportaciones();
   await bloqueAzar();
+  await bloqueRefugiados();
   await bloqueCalendario();
   console.log('Llamadas por función: ' + cuenta(cobertura));
   const nunca = Object.keys(A).filter(k => typeof A[k] === 'function' && !cobertura[k] && FUERA_DE_LA_G0.indexOf(k) < 0);
   if (nunca.length) console.log(`Sin llamada directa (${nunca.length}): ` + nunca.join(', '));
-  const aMedias = Object.keys(cubiertasHasta).length > 0 || sinPortar.length > 0 || calendarioHasta !== null;
+  const aMedias = Object.keys(cubiertasHasta).length > 0 || sinPortar.length > 0 || refugiadosHasta !== null || calendarioHasta !== null;
   console.log(`${aMedias ? 'Idénticos hasta donde llega el port' : 'Idénticos'}: ${llamadas} llamadas comparadas en ${((Date.now() - t0) / 1000).toFixed(1)} s.`);
   salir(0);
 })().catch(e => {

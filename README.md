@@ -17,11 +17,13 @@ interfaz: solo el núcleo y sus pruebas.
 | `scripts/core/textos.gd` | `Textos`: nombres, etiquetas y frases fijas (`textos.ts`) |
 | `scripts/core/calendario.gd` | `Calendario`: el año de la partida: fecha, día del barco, estaciones (`calendario.ts`) |
 | `scripts/core/diario.gd` | `Diario`: escribir en el diario y dar forma a lo que se escribe (`diario.ts`) |
+| `scripts/core/refugiados.gd` | `Refugiados`: la gente del faro: moral, experiencias y tareas, heridas y mordeduras, examinar, echar… (`refugiados.ts`) |
+| `scripts/core/partida.gd` | `Partida`: crear una partida, puntuarla, acabarla y resumirla; la reputación (`partida.ts`, sin la migración de partidas antiguas) |
 | `scripts/core/lumen.gd` | `Lumen`: la fachada, con los mismos nombres que exporta `src/core/index.ts`; `Lumen.portadas()` dice cuáles están ya |
 | `referencia/lumen-core-web-final.cjs` | El núcleo web compilado (repo web, etiqueta `web-final`). Es la referencia: **no se toca nunca** |
-| `pruebas/pruebas.gd` | Pruebas propias: `Js`, `Azar`, `Textos` y `Diario` contra lo que da Node, y la comprobación de claves del servidor |
+| `pruebas/pruebas.gd` | Pruebas propias: `Js`, `Azar`, `Textos`, `Diario`, `Refugiados` y `Partida` contra lo que da Node, y la comprobación de claves del servidor |
 | `pruebas/servidor_nucleo.gd` | El «servidor del núcleo»: Godot sin ventana que ejecuta lo que le pide el comparador |
-| `tools/esperados-js.cjs` | Escribe `pruebas/esperados-js.json`: los valores de JavaScript para las pruebas (los de textos y diario, sacados del núcleo web compilado) |
+| `tools/esperados-js.cjs` | Escribe `pruebas/esperados-js.json`: los valores de JavaScript para las pruebas (los de textos, diario, refugiados y partida, sacados del núcleo web compilado) |
 | `tools/comparar-godot.cjs` | El comparador: núcleo web (A) frente al de Godot (B), llamada a llamada |
 | `tools/probar-servidor.cjs` | Prueba el servidor del núcleo por su tubería: cómo lee las líneas y qué contesta cuando algo va mal |
 | `docs/fallos-heredados.md` | Fallos del original que se conservan a propósito |
@@ -46,7 +48,13 @@ godot --headless --path . --script res://pruebas/pruebas.gd
 2. `--import` hace que Godot apunte las clases con nombre (`Js`, `Azar`, `Lumen`…) en su caché (`.godot/`, que tampoco está en
    git). Hace falta la primera vez y cada vez que se añade o se mueve un script con `class_name`; si falta, Godot dice
    `Identifier "Js" not declared in the current scope`.
-3. `pruebas.gd` escribe `OK (… comprobaciones)` y sale con 0; si algo no coincide, dice qué y sale con 1.
+3. `pruebas.gd` escribe `OK (… comprobaciones)` y sale con 0; si algo no coincide, dice qué y sale con 1. También falla
+   si Godot da algún error de script mientras se ejecutan (un error no corta la prueba: la función devuelve `null` y se sigue).
+
+Los refugiados y la partida se prueban con **escenarios**: `esperados-js.cjs` crea partidas con el núcleo web y les va
+haciendo cosas (acoger gente, herir, morder, examinar, echar, cambiar la moral, pedir lo que rinde cada tarea…), y apunta
+de cada paso lo que devuelve la función y lo que cambia en el estado; `pruebas.gd` repite los mismos pasos con el núcleo
+portado y tiene que salir lo mismo, paso a paso. Así se prueban también las funciones que el núcleo web no exporta.
 
 El servidor del núcleo tiene su propia prueba (hace falta haber pasado antes el `--import`):
 
@@ -65,7 +73,8 @@ node tools/comparar-godot.cjs [--semillas N] [--hasta-no-portada] [--espera S]
 
 Compara lo que exportan los dos núcleos (nombres, tipos y datos: `CONFIG`, `TAREAS`…), juega partidas al azar con el núcleo
 web y, por cada llamada, le pide lo mismo al servidor del núcleo de Godot (compara lo devuelto y el estado entero de la
-partida), y recorre el calendario día a día. Sale con 0 si todo es idéntico, con 1 (y la primera diferencia) si no, y con 2 si
+partida), llama una a una a las funciones de refugiados y de partida sobre partidas recién creadas (bloque R), y recorre
+el calendario día a día. Sale con 0 si todo es idéntico, con 1 (y la primera diferencia) si no, y con 2 si
 no puede arrancar o el servidor deja de contestar. Rehace él solo la caché de clases de Godot si hace falta.
 
 - `--semillas N`: cuántas partidas (por defecto, 200).
