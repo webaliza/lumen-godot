@@ -49,6 +49,9 @@ diferencia. (El mecanismo está puesto por si alguna vez hiciera falta: a una ex
 **Al cerrar la G0** (tarea 6, 2026-12-04), con el núcleo portado entero: `node tools/comparar-godot.cjs --semillas 200`
 pasa sus cinco bloques (0, A, R, B y D) sin que el núcleo web lance una sola excepción ni Godot dé un solo error.
 
+**En la revisión final de la G0** (2026-12-05), con un bloque más (G: partidas guardadas y vueltas a cargar después de
+cada llamada): seis bloques, 101.051 llamadas, y lo mismo: ni una excepción del núcleo web ni un error de Godot.
+
 ## Lista
 
 ### 1. `yNombre` (diario.ts): «e» delante de «hie…» e «y» delante de «hí…»
@@ -147,13 +150,31 @@ los dos núcleos no contestan lo mismo.
   con cualquier otra cosa devuelve `false` y no toca nada. Es lo que hace el original con todo lo demás que no es una
   estructura («tejado», «», `null`, 0…; lo prueba `pruebas/pruebas.gd`). Anotado en la tarea 4 de la G0.
 
-### B. Argumentos de otro tipo que JavaScript convierte (dia.ts y eventos.ts)
+### B. Argumentos de otro tipo que JavaScript convierte (dia.ts, eventos.ts y refugiados.ts)
 
-- `resolverLlegada(S, acoger)`: el original acoge con cualquier valor «verdadero» de JavaScript, y eso incluye una lista
-  o un objeto vacíos (`[]`, `{}`); en GDScript una lista y un diccionario vacíos valen por «no». Con `true`/`false`,
-  números, textos y `null`, los dos contestan lo mismo (probado).
-- `fijarLuz(S, nivel)`: el original redondea lo que llegue (`Math.round(null)` es 0, `Math.round('2')` es 2); el port
-  espera un número (con otra cosa, Godot da un error).
+Lo que **ya no está aquí**: lo que el núcleo recibe de fuera como un sí o un no. `resolverLlegada(S, acoger)`,
+`ponerCuarentena(S, id, si)`, la oferta de `pedirQuedarse`, la cantidad de `comprar` (`n || 1`), el `retener` del
+autojugador y la fecha de `resumenPartida` (`fecha || ''`) pasan por `Js.cierto`, que es el `!!x` de JavaScript: una
+lista o un objeto vacíos (`[]`, `{}`) valen por «sí» (en GDScript valdrían por «no») y un `NaN`, por «no» (en GDScript
+valdría por «sí»). Hasta la revisión final de la G0, `resolverLlegada` y `ponerCuarentena` usaban el sí y el no de
+GDScript, y con `[]`, `{}` y `NaN` no contestaban lo que el original; ahora sí (lo prueba el escenario «el sí y el no de
+JavaScript» de `pruebas/pruebas.gd`, contra Node).
+
+Lo que sigue sin contestar lo mismo:
+
+- `fijarLuz(S, nivel)`: el original redondea lo que llegue con `Math.round`, que antes lo convierte en número. Con un
+  número, con `true` (1) y con un texto que es un número (`'2'` → 2, `'1.6'` → 2, `''` → 0), los dos contestan lo mismo.
+  Con un texto que no es un número (`'abc'`), el original deja `S.luz = NaN` y el port, 0 (para Godot, `float('abc')`
+  es 0). Con `null`, `[]` o `{}`, Godot da un error (`Nonexistent 'float' constructor`, en `Js.round`) y la luz se
+  queda en 0; el original contesta 0 con `null` y con `[]`, y deja `S.luz = NaN` con `{}`. (Comprobado con los dos
+  núcleos en la revisión final de la G0.)
+- `herir(S, r, causa)` con una causa que no es un texto ni `null`: la causa va tal cual a la línea del diario
+  («Moral −10 a Vicente: …»). El original escribe lo que JavaScript haga con ella (con `[]`, nada; con `{}`,
+  «[object Object]»; con `5`, «5») y, si vale por «no» (`0`, `NaN`), «está herido». El port escribe «está herido» con
+  `[]`, `{}` y `0` (aquí se mira con el sí y el no de GDScript: es un texto lo que se espera, no un sí o un no), y con
+  un número que no sea 0 Godot da un error (la causa tiene que ser un texto): la herida queda puesta, pero ni baja la
+  moral ni se escribe la línea, y la función no devuelve `true`. Con un texto, con `''`, con `null` y sin causa, los
+  dos hacen lo mismo (probado). El núcleo la llama siempre con un texto o con `null`.
 - `elegirEvento(S, i)`: en el original, `i = '0'` (un texto) encuentra la opción 0, pero luego no es «la 0» ni «la 1»
   para el evento (compara con `===`) y se toma por la última; el port contesta `false`, como con cualquier índice que
   no existe. Con números (también negativos, con decimales o fuera de la lista) y con `null`, los dos contestan lo mismo
@@ -171,13 +192,13 @@ los dos núcleos no contestan lo mismo.
   error de script al pedir una clave que no existe (en el comparador, el `{"error": true}` que casa con la excepción), y
   el evento se queda también como estaba. Aquí los dos núcleos sí contestan «lo mismo»; se apunta para que conste que
   ese error de Godot es el del original y no uno del port.
-- `NaN` donde se espera un sí o un no, o un nivel: para JavaScript `NaN` vale por «no»; para GDScript, un número con
-  decimales distinto de cero vale por «sí», y `NAN` lo es. Con `resolverLlegada(S, NaN)` el original rechaza y el port
-  acoge. Con `fijarLuz(S, NaN)` el original deja `S.luz = NaN` (ni el redondeo ni los límites lo quitan) y el port se
-  queda con un nivel entero (lo que dé `int(NAN)`, ya entre 0 y el máximo). No se alcanza desde la interfaz ni desde el
-  comparador: ninguno de los dos pasa nunca un `NaN`.
+- `NaN` donde se espera un nivel: con `fijarLuz(S, NaN)` el original deja `S.luz = NaN` (ni el redondeo ni los
+  límites lo quitan) y el port se queda con un nivel entero (lo que dé `int(NAN)`, ya entre 0 y el máximo: 0). No se
+  alcanza desde la interfaz ni desde el comparador: ninguno de los dos pasa nunca un `NaN`. (Donde se espera un sí o un
+  no, un `NaN` vale ya por «no» en los dos: ver arriba.)
 
-Anotado en la tarea 4 de la G0 (los dos últimos puntos, en la tarea 5).
+Anotado en la tarea 4 de la G0 (los dos últimos puntos, en la tarea 5) y corregido en la revisión final (el sí y el no
+de JavaScript, lo que hace de verdad `fijarLuz` con lo que no es un número, y `herir`).
 
 ### C. Argumentos que no existen o de otro tipo en la noche y en el barco (noche.ts y barco.ts)
 
