@@ -34,6 +34,12 @@
 //       con la orden «config»): campañas que pasan por las cuatro estaciones y cumplen el contrato, y partidas
 //       infinitas que entran en el año 2. Y un día fabricado de cada estación, con lluvia y sin ella (el estado se pone
 //       en B con «fijar»): la gente a por bayas, a pescar y a por agua, el guardián pesca y recoge agua, y cae la noche.
+//   G · Guardar y cargar (este bloque no está en el original: allí guarda la interfaz, con JSON, que en JavaScript no
+//       pierde nada): otras partidas del mismo piloto del bloque A, pero en B la partida se guarda en un texto y se
+//       vuelve a cargar después de cada llamada (Partida.aTexto y Partida.deTexto; la orden «guardarYCargar» del
+//       servidor), y se sigue con la cargada. A juega sin interrupciones: si lo cargado no fuera idéntico a lo guardado,
+//       o la partida cargada no siguiera igual, se vería en la llamada siguiente. Además, el servidor mira cada vez que
+//       la partida cargada sea la guardada dato a dato y tipo a tipo (cosa que desde aquí, por el JSON, no se ve).
 //   El bloque C del original (migración de partidas antiguas) no existe aquí: en Godot no hay nada que migrar.
 //
 // --hasta-no-portada: ya no perdona nada. El port está completo desde la tarea 6 de la G0 (PENDIENTES, más abajo, está
@@ -192,6 +198,11 @@ async function godot(orden) {
   if (r.motivo && /^orden de claves JS /.test(r.motivo)) {
     cabeceraDeFallo(resumen(orden));
     console.log(`  en Godot, ${r.motivo}: un objeto de JavaScript tiene primero las claves que son enteros, de menor a mayor (Js.poner_clave_numerica), y todas son texto.`);
+    salir(1);
+  }
+  if (r.motivo && /^guardar y cargar: /.test(r.motivo)) {
+    cabeceraDeFallo(resumen(orden));
+    console.log(`  en Godot, ${r.motivo}.`);
     salir(1);
   }
   if (r.motivo) {
@@ -378,11 +389,13 @@ async function bloqueExportaciones() {
 }
 
 /* ------------------------------- bloque A -------------------------------- */
-const finales = {}, eventos = {}, modos = {};   // cómo acaban las partidas del bloque A, qué eventos salen y en qué modo se juegan
-const sucesos = { transformaciones: 0, naufragios: 0, muertos: 0 };
-let capituloMasAlto = 0;
+// Lo que se apunta de las partidas del piloto: cómo acaban, qué eventos salen, en qué modo se juegan… Cada bloque que
+// las juega (el A y el G) lleva su apunte
+const nuevoApunte = () => ({ finales: {}, eventos: {}, modos: {}, sucesos: { transformaciones: 0, naufragios: 0, muertos: 0 }, capituloMasAlto: 0 });
+const apunteA = nuevoApunte();
 
-async function partidaAlAzar(semilla) {
+async function partidaAlAzar(semilla, apunte) {
+  const { finales, eventos, modos, sucesos } = apunte;
   donde.semilla = semilla; donde.paso = 0; donde.dia = 0;
   const rng = mulberry32(semilla ^ 0x9e3779b9);
   const azar = n => Math.floor(rng() * n), elige = arr => arr[azar(arr.length)], suerte = p => rng() < p;
@@ -533,7 +546,7 @@ async function partidaAlAzar(semilla) {
   const causa = roto ? 'excepción' : (SA.fin ? SA.fin.causa : 'sin acabar');
   finales[causa] = (finales[causa] || 0) + 1;
   for (const k in sucesos) sucesos[k] += SA.stats[k];
-  capituloMasAlto = Math.max(capituloMasAlto, SA.capitulo);
+  apunte.capituloMasAlto = Math.max(apunte.capituloMasAlto, SA.capitulo);
   return SA.noches;
 }
 
@@ -541,11 +554,35 @@ async function bloqueAzar() {
   donde.bloque = 'A · partidas al azar paso a paso';
   const antes = llamadas;
   let noches = 0, masLarga = 0;
-  for (let semilla = 1; semilla <= SEMILLAS; semilla++) { const n = await partidaAlAzar(semilla); noches += n; masLarga = Math.max(masLarga, n); }
+  const { finales, eventos, modos, sucesos } = apunteA;
+  for (let semilla = 1; semilla <= SEMILLAS; semilla++) { const n = await partidaAlAzar(semilla, apunteA); noches += n; masLarga = Math.max(masLarga, n); }
   donde.semilla = donde.paso = donde.dia = null;
   console.log(`A · ${SEMILLAS} partidas al azar: ${llamadas - antes} llamadas, ${noches} noches (la más larga, ${masLarga}), idénticas`);
-  console.log(`    modos: ${cuenta(modos) || '(ninguno)'} · finales: ${cuenta(finales) || '(ninguno)'} · ${cuenta(sucesos)} · capítulo más alto ${capituloMasAlto}`);
+  console.log(`    modos: ${cuenta(modos) || '(ninguno)'} · finales: ${cuenta(finales) || '(ninguno)'} · ${cuenta(sucesos)} · capítulo más alto ${apunteA.capituloMasAlto}`);
   console.log(`    eventos (${Object.keys(eventos).length} de ${A.EVENTS.length}): ` + cuenta(eventos));
+}
+
+/* ------------------------------- bloque G -------------------------------- */
+// Guardar y cargar. Las partidas son otras que las del bloque A (semillas de SEMILLA_G en adelante), con el mismo piloto.
+const SEMILLA_G = 5000, PARTIDAS_G = 20;
+async function bloqueGuardar() {
+  donde.bloque = 'G · guardar y cargar tras cada llamada';
+  const antes = llamadas, PARTIDAS = Math.min(SEMILLAS, PARTIDAS_G), apunte = nuevoApunte();
+  let noches = 0, veces = 0;
+  await godot({ op: 'guardarYCargar', siempre: true });
+  try {
+    for (let i = 1; i <= PARTIDAS; i++) noches += await partidaAlAzar(SEMILLA_G + i, apunte);
+  } finally {
+    veces = (await godot({ op: 'guardarYCargar', siempre: false })).veces;   // y B vuelve a jugar sin guardar
+  }
+  donde.semilla = donde.paso = donde.dia = null;
+  // Si el servidor no ha guardado y cargado la partida (al menos una vez por noche jugada), este bloque no mira lo que dice mirar
+  if (!(veces > 0 && veces >= noches)) {
+    console.log(`\nEL BLOQUE G NO LLEGA A DONDE DEBE: en ${PARTIDAS} partidas (${noches} noches) el servidor solo ha guardado y cargado la partida ${veces} veces.`);
+    salir(1);
+  }
+  console.log(`G · guardar y cargar: ${PARTIDAS} partidas al azar (semillas ${SEMILLA_G + 1} a ${SEMILLA_G + PARTIDAS}) con la partida de Godot guardada y vuelta a cargar tras cada llamada (${veces} veces): ${llamadas - antes} llamadas, ${noches} noches, idénticas`);
+  console.log(`    modos: ${cuenta(apunte.modos) || '(ninguno)'} · finales: ${cuenta(apunte.finales) || '(ninguno)'} · ${cuenta(apunte.sucesos)} · eventos: ${Object.keys(apunte.eventos).length} de ${A.EVENTS.length}`);
 }
 
 /* ------------------------------- bloque R -------------------------------- */
@@ -764,6 +801,7 @@ async function bloqueCalendario() {
   console.log(`A = ${REFERENCIA}\nB = Godot (${GODOT})`);
   await bloqueExportaciones();
   await bloqueAzar();
+  await bloqueGuardar();
   await bloqueRefugiados();
   await bloqueSimulaciones();
   await bloqueCalendario();

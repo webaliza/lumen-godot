@@ -4,7 +4,11 @@ class_name Lumen
 ## Está completo (tarea 6 de la G0): portadas() trae todos los nombres de index.ts menos esos tres.
 ##
 ## Los datos (CONFIG, EXPERIENCIAS, TAREAS) son los mismos diccionarios que usa el núcleo por dentro, no copias: lo que
-## se cambie en Lumen.CONFIG lo ven las reglas, como con el «export { CONFIG }» de TypeScript.
+## se cambie en Lumen.CONFIG lo ven las reglas, como con el «export { CONFIG }» de TypeScript. Por eso mismo la
+## interfaz no los cambia nunca (solo las pruebas, que los dejan como estaban).
+##
+## Lo que la interfaz necesita del núcleo y no está en index.ts (porId, puedeActuar, chelines…), y guardar y cargar una
+## partida (aTexto y deTexto), está en la otra fachada: LumenUI.
 
 
 ## Los nombres de index.ts que están portados, en el orden de index.ts: todos, menos los tres de la migración.

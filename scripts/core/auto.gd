@@ -12,11 +12,6 @@ class_name Auto
 ## pasadas enteras; ultimoDia: el último día que se llegó a vivir (el de la noche en que cae la torre, por ejemplo).
 
 
-## typeof x === 'number'
-static func _es_numero(x: Variant) -> bool:
-	return x is int or x is float
-
-
 ## estrategia === texto, sin el error de Godot al comparar un número con un texto.
 static func _es(estrategia: Variant, texto: String) -> bool:
 	return estrategia is String and estrategia == texto
@@ -41,7 +36,7 @@ static func autoOpcionEvento(S: Dictionary) -> int:
 ## Nivel de luz que pide una estrategia esta noche (número = luz fija).
 static func nivelEstrategia(S: Dictionary, estrategia: Variant) -> Variant:
 	var A: Dictionary = Config.CONFIG.sim.adaptativa
-	if _es_numero(estrategia):
+	if Js.es_numero(estrategia):
 		return estrategia
 	if _es(estrategia, "ciclo"):
 		return A.cicloNivel if Js.fmod(S.noches, A.cicloEncendidas + A.cicloApagadas) < A.cicloEncendidas else 0
@@ -49,12 +44,12 @@ static func nivelEstrategia(S: Dictionary, estrategia: Variant) -> Variant:
 
 
 static func nivelCompra(estrategia: Variant) -> Variant:
-	return estrategia if _es_numero(estrategia) else Config.CONFIG.sim.adaptativa.nivelCompra
+	return estrategia if Js.es_numero(estrategia) else Config.CONFIG.sim.adaptativa.nivelCompra
 
 
 static func nombreEstrategia(estrategia: Variant) -> String:
 	var A: Dictionary = Config.CONFIG.sim.adaptativa
-	if _es_numero(estrategia):
+	if Js.es_numero(estrategia):
 		return "Luz " + Js.texto(estrategia) + " (" + Config.CONFIG.luz.niveles[estrategia].nombre + ")"
 	if _es(estrategia, "demanda"):
 		return "Luz = demanda"
@@ -208,7 +203,7 @@ static func autoBarco(S: Dictionary, estrategia: Variant, retener: Variant = fal
 	var D: Dictionary = Config.CONFIG.barco.defensa
 	var nivel: Variant = nivelCompra(estrategia)
 	if S.barco.paso == 1:   # solo se llama en la fase 'barco': siempre hay uno
-		if Barco._cierto(retener):
+		if Js.cierto(retener):
 			for r: Dictionary in S.refugiados.duplicate():
 				if r.tipo != "nino" and not r.mordido:
 					Barco.pedirQuedarse(S, r.id, "comida" if S.comida >= Config.CONFIG.barco.ofertaComida + 4 else null)

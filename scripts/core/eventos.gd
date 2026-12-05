@@ -82,7 +82,7 @@ static func _tormenta_aplicar(S: Dictionary) -> Dictionary:
 		S.retrasos += 1
 		t += " Por radio: el barco de suministros se retrasa un día."
 		if eraHoy and not Dia.esDiaDeBarco(S) and not S.muelle.is_empty():
-			t += " " + Diario.lista(S.muelle.map(func(r: Dictionary) -> String: return r.nombre)) + " " + ("pasarán" if S.muelle.size() > 1 else "pasará") + " la noche en la caseta del muelle, esperándolo."
+			t += " " + Diario.lista(Refugiados.nombres(S.muelle)) + " " + ("pasarán" if S.muelle.size() > 1 else "pasará") + " la noche en la caseta del muelle, esperándolo."
 	return { "texto": t }
 
 
@@ -196,7 +196,7 @@ static func _robo_elegir(S: Dictionary, i: Variant, d: Dictionary) -> void:
 	if r == null:
 		Diario.decir(S, "No dices nada. Cambias el candado de sitio. La cena es más corta.")
 		return
-	if _mismo_numero(d.ladron, r.id):
+	if Js.mismo_numero(d.ladron, r.id):
 		var dev := int(floorf(Js.div(d.n, 2)))
 		S.comida += dev
 		for o: Dictionary in S.refugiados:
@@ -307,14 +307,9 @@ static func _pelea_elegir(S: Dictionary, i: Variant, d: Dictionary) -> void:
 
 ## opciones[i] de JavaScript: la opción en esa posición, o null si i no es una posición de la lista (undefined).
 static func _opcion(opciones: Array, i: Variant) -> Variant:
-	if not (i is int or i is float) or i < 0 or i >= opciones.size() or i != floorf(i):
+	if not Js.es_numero(i) or i < 0 or i >= opciones.size() or i != floorf(i):
 		return null
 	return opciones[int(i)]
-
-
-## a === b de JavaScript entre dos números (o lo que haya en su lugar: un null no es igual a ningún número).
-static func _mismo_numero(a: Variant, b: Variant) -> bool:
-	return (a is int or a is float) and (b is int or b is float) and a == b
 
 
 ## Los sucesos hostiles pesan más cada capítulo; desde la v0.5.0 el capítulo es la semana (en el infinito, la del año en curso).

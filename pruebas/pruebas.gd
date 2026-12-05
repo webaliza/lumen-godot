@@ -4,8 +4,10 @@ extends SceneTree
 ## (scripts/core/partida.gd), el día (scripts/core/dia.gd), los eventos (scripts/core/eventos.gd), la noche
 ## (scripts/core/noche.gd), el barco (scripts/core/barco.gd) y el autojugador (scripts/core/auto.gd: el reparto de
 ## tareas y partidas enteras jugadas fase a fase con autoPaso), contra lo que da JavaScript en las mismas operaciones
-## (pruebas/esperados-js.json, que escribe «node tools/esperados-js.cjs»), y la comprobación del orden de las claves que
-## hace el servidor del núcleo (pruebas/servidor_nucleo.gd).
+## (pruebas/esperados-js.json, que escribe «node tools/esperados-js.cjs»); la comprobación del orden de las claves
+## (Js.claves_mal, la que hace el servidor del núcleo en cada respuesta); guardar y cargar (Partida.aTexto y
+## Partida.deTexto: el texto, los tipos y partidas enteras guardadas y cargadas en cada fase, que tienen que seguir
+## igual que sin guardar), y la fachada de la interfaz (LumenUI).
 ## Lo que el núcleo web exporta (CONFIG, el calendario y, tarea a tarea, las reglas) lo compara además, llamada a llamada,
 ## tools/comparar-godot.cjs; aquí se prueba lo que ese comparador no ve o no alcanza (las funciones de dentro, las
 ## estaciones, el final del año y las ramas que una partida al azar casi nunca pisa).
@@ -15,7 +17,14 @@ extends SceneTree
 const RUTA := "res://pruebas/esperados-js.json"
 const DOS_32 := 4294967296.0
 const DETALLES_POR_GRUPO := 5   # fallos que se escriben de cada grupo (el resto solo se cuenta)
-const Servidor := preload("res://pruebas/servidor_nucleo.gd")   # solo por su función «static» claves_mal y su Oreja: no se arranca
+const Servidor := preload("res://pruebas/servidor_nucleo.gd")   # solo por su Oreja (cuenta los errores de Godot): no se arranca
+## Guardar y cargar: las partidas que se juegan dos veces, una seguida y otra guardando y cargando en cada fase.
+## [estrategia de luz, semilla, modo, ¿se pide a los adultos que se queden?]
+const PARTIDAS_GUARDADAS := [
+	["demanda", 1, "campana", false], ["demandaApaga", 2, "infinito", true], ["ciclo", 3, "campana", true],
+	[2, 4, "infinito", true], [4, 5, "campana", false], [0, 6, "infinito", false],
+]
+const PASOS_GUARDADOS := 400   # tope de fases de cada una (un día entero, con su noche, es una fase)
 const CONTEXTO := 70   # caracteres que se enseñan a cada lado de la primera diferencia entre dos textos largos
 ## De qué archivo es cada función de los escenarios (las que no están aquí son de refugiados.ts).
 const DE_PARTIDA := ["newGame", "puntuacion", "terminar", "resumenPartida", "cambiarRep"]
@@ -35,6 +44,7 @@ var _fallos := 0
 var _grupo := ""
 var _fallos_del_grupo := 0
 var _cifras := {}   # las cifras de CONFIG que ha cambiado el escenario en curso, como estaban: ruta con puntos → [ruta, valor]
+var _oreja := Servidor.Oreja.new()   # cuenta los errores que da Godot mientras se prueba
 
 
 func _init() -> void:
@@ -48,8 +58,7 @@ func _init() -> void:
 		quit(1)
 		return
 	# Un error de script no corta a quien llama (la función devuelve null y se sigue): se cuentan, y si hay alguno, es un fallo
-	var oreja := Servidor.Oreja.new()
-	OS.add_logger(oreja)
+	OS.add_logger(_oreja)
 	_division(esperados.div)
 	_redondeo(esperados.round)
 	_resto(esperados.mod)
@@ -57,6 +66,7 @@ func _init() -> void:
 	_to_fixed(esperados.toFixed)
 	_enteros_de_32_bits(esperados.imul)
 	_ordenar(esperados.orden)
+	_si_o_no(esperados.cierto)
 	_clave_numerica()
 	_json()
 	_mulberry32(esperados.mulberry32)
@@ -67,10 +77,13 @@ func _init() -> void:
 	_partida(esperados.partida)
 	_eventos(esperados.eventos)
 	_fachada()
+	_fachada_de_la_interfaz()
 	_claves_de_javascript()
+	_guardar_y_cargar(esperados.texto)
+	_guardar_y_seguir()
 	_empezar("Godot")
-	_igual("errores de Godot durante las pruebas (están más arriba)", oreja.errores, 0)
-	OS.remove_logger(oreja)
+	_igual("errores de Godot durante las pruebas (están más arriba)", _oreja.errores, 0)
+	OS.remove_logger(_oreja)
 	_cerrar_grupo()
 	if _fallos:
 		print("FALLAN %d de %d comprobaciones" % [_fallos, _total])
@@ -199,6 +212,38 @@ func _ordenar(orden: Dictionary) -> void:
 	var vacia := []
 	Js.ordenar(vacia, func(a, b): return a - b)
 	_igual("lista vacía", vacia, [])
+
+
+## Js.cierto contra el !!x de Node, y los otros helpers de «lo que llega de fuera» (es_numero, mismo_numero, indice).
+func _si_o_no(casos: Array) -> void:
+	_empezar("Js.cierto")
+	for c: Array in casos:
+		if c[0].has("hex"):
+			for x: Variant in _formas(c[0].hex):
+				_igual("!!%s" % var_to_str(x), Js.cierto(x), c[1])
+		else:
+			_igual("!!%s" % var_to_str(c[0].v), Js.cierto(c[0].v), c[1])
+	_igual("!!&\"\" (un StringName vacío)", Js.cierto(&""), false)
+	_igual("!!&\"x\" (un StringName)", Js.cierto(&"x"), true)
+	_empezar("Js.es_numero y Js.mismo_numero")
+	_igual("typeof de cada cosa", [3, 2.5, NAN, "3", "", null, true, [], {}].map(func(x: Variant) -> bool: return Js.es_numero(x)), [true, true, true, false, false, false, false, false, false])
+	_igual("3 === 3", Js.mismo_numero(3, 3), true)
+	_igual("3 === 3.0", Js.mismo_numero(3, 3.0), true)
+	_igual("3 === 4", Js.mismo_numero(3, 4), false)
+	_igual("3 === '3' (en GDScript, 3 == \"3\" es un error)", Js.mismo_numero(3, "3"), false)
+	_igual("'3' === 3", Js.mismo_numero("3", 3), false)
+	_igual("3 === null", Js.mismo_numero(3, null), false)
+	_igual("null === null: no son números", Js.mismo_numero(null, null), false)
+	_igual("1 === true", Js.mismo_numero(1, true), false)
+	_igual("NaN === NaN", Js.mismo_numero(NAN, NAN), false)
+	_empezar("Js.indice")
+	var a := {"id": 1}
+	var b := {"id": 1}   # igual que a, pero otro diccionario
+	_igual("el primero", Js.indice([a, b], a), 0)
+	_igual("el mismo diccionario, no uno igual", Js.indice([a, b], b), 1)
+	_igual("uno igual que no está", Js.indice([a], b), -1)
+	_igual("en una lista vacía", Js.indice([], a), -1)
+	_igual("null", Js.indice([a, b], null), -1)
 
 
 func _clave_numerica() -> void:
@@ -679,27 +724,27 @@ func _fachada() -> void:
 	_igual("la versión", Config.CONFIG.get("version"), "0.5.1")
 
 
-# ------------------------ el servidor del núcleo ------------------------
+# ------------------------ las claves de JavaScript ------------------------
 
-## Servidor.claves_mal: null si las claves de todos los diccionarios están como las de un objeto de JavaScript; si no,
-## la ruta del primero que falla. (Que el servidor lo diga al contestar lo prueba tools/probar-servidor.cjs.)
+## Js.claves_mal: null si las claves de todos los diccionarios están como las de un objeto de JavaScript; si no, la ruta
+## del primero que falla. (Que el servidor del núcleo lo diga al contestar lo prueba tools/probar-servidor.cjs.)
 func _claves_de_javascript() -> void:
-	_empezar("servidor: claves_mal")
-	_igual("un diccionario vacío", Servidor.claves_mal({}), null)
-	_igual("lo que no es un diccionario", Servidor.claves_mal([1, "a", null, 2.5]), null)
-	_igual("solo claves de texto", Servidor.claves_mal({"dia": 1, "fase": "dia", "hoy": {"lluvia": false}, "lista": [{"a": 1}]}), null)
-	_igual("índices de menor a mayor y antes que el texto", Servidor.claves_mal({"3": "a", "7": "b", "10": "c", "nombre": "x"}), null)
-	_igual("lo que hace Js.poner_clave_numerica", Servidor.claves_mal(_con_claves_numericas([10, 3, 7, 0])), null)
-	_igual("claves con cifras que no son índices, en cualquier orden", Servidor.claves_mal({"a": 1, "07": 2, "-1": 3, "1.5": 4, "4294967295": 5, "": 6, "1e3": 7, "99999999999999999999": 8}), null)
-	_igual("índices de mayor a menor", Servidor.claves_mal({"7": "b", "3": "a"}), "")
-	_igual("un índice detrás de una clave de texto", Servidor.claves_mal({"nombre": "x", "0": "a"}), "")
-	_igual("el mayor índice (2^32 - 2) detrás de una clave de texto", Servidor.claves_mal({"nombre": "x", "4294967294": "a"}), "")
-	_igual("una clave que es un número entero", Servidor.claves_mal({3: "a"}), "")
-	_igual("una clave que es un número con decimales", Servidor.claves_mal({"a": 1, 2.5: "a"}), "")
-	_igual("una clave que es un StringName", Servidor.claves_mal({&"a": 1}), "")
-	_igual("la ruta, por diccionarios", Servidor.claves_mal({"dia": 1, "barco": {"decisiones": {"7": true, "3": false}}}), ".barco.decisiones")
-	_igual("la ruta, por listas", Servidor.claves_mal({"refugiados": [{"id": 1}, {"id": 2, "notas": [[], [{"x": 1, 5: 2}]]}]}), ".refugiados[1].notas[1][0]")
-	_igual("el primero que falla, en el orden de las claves", Servidor.claves_mal({"a": {"2": 0, "1": 0}, "b": {1: 0}}), ".a")
+	_empezar("Js.claves_mal")
+	_igual("un diccionario vacío", Js.claves_mal({}), null)
+	_igual("lo que no es un diccionario", Js.claves_mal([1, "a", null, 2.5]), null)
+	_igual("solo claves de texto", Js.claves_mal({"dia": 1, "fase": "dia", "hoy": {"lluvia": false}, "lista": [{"a": 1}]}), null)
+	_igual("índices de menor a mayor y antes que el texto", Js.claves_mal({"3": "a", "7": "b", "10": "c", "nombre": "x"}), null)
+	_igual("lo que hace Js.poner_clave_numerica", Js.claves_mal(_con_claves_numericas([10, 3, 7, 0])), null)
+	_igual("claves con cifras que no son índices, en cualquier orden", Js.claves_mal({"a": 1, "07": 2, "-1": 3, "1.5": 4, "4294967295": 5, "": 6, "1e3": 7, "99999999999999999999": 8}), null)
+	_igual("índices de mayor a menor", Js.claves_mal({"7": "b", "3": "a"}), "")
+	_igual("un índice detrás de una clave de texto", Js.claves_mal({"nombre": "x", "0": "a"}), "")
+	_igual("el mayor índice (2^32 - 2) detrás de una clave de texto", Js.claves_mal({"nombre": "x", "4294967294": "a"}), "")
+	_igual("una clave que es un número entero", Js.claves_mal({3: "a"}), "")
+	_igual("una clave que es un número con decimales", Js.claves_mal({"a": 1, 2.5: "a"}), "")
+	_igual("una clave que es un StringName", Js.claves_mal({&"a": 1}), "")
+	_igual("la ruta, por diccionarios", Js.claves_mal({"dia": 1, "barco": {"decisiones": {"7": true, "3": false}}}), ".barco.decisiones")
+	_igual("la ruta, por listas", Js.claves_mal({"refugiados": [{"id": 1}, {"id": 2, "notas": [[], [{"x": 1, 5: 2}]]}]}), ".refugiados[1].notas[1][0]")
+	_igual("el primero que falla, en el orden de las claves", Js.claves_mal({"a": {"2": 0, "1": 0}, "b": {1: 0}}), ".a")
 
 
 func _con_claves_numericas(ids: Array) -> Dictionary:
@@ -707,3 +752,230 @@ func _con_claves_numericas(ids: Array) -> Dictionary:
 	for id: int in ids:
 		Js.poner_clave_numerica(d, id, true)
 	return d
+
+
+# ------------------------------ LumenUI ------------------------------
+
+## La fachada de la interfaz: tiene lo que dice tener (y nada de ello está ya en Lumen), y cada función da lo mismo
+## que la del núcleo a la que llama, con una partida a medias.
+func _fachada_de_la_interfaz() -> void:
+	_empezar("LumenUI")
+	var fachada: Script = LumenUI
+	var funciones := {}
+	for m: Dictionary in fachada.get_script_method_list():
+		if m.name != "nombres" and not m.name.begins_with("@"):   # con «@» delante, lo que Godot pone por su cuenta (los «get:» de los datos)
+			funciones[m.name] = true
+	var datos := ["ESTACION", "RECURSO"]
+	var deFuncion := Array(LumenUI.nombres()).filter(func(n: String) -> bool: return not datos.has(n))
+	var suyas := funciones.keys()
+	suyas.sort()
+	deFuncion.sort()
+	_igual("las funciones de LumenUI son las de LumenUI.nombres()", suyas, deFuncion)
+	_igual("cuántos nombres (los 23 que importa src/ui y Lumen no tiene, más aTexto y deTexto)", LumenUI.nombres().size(), 25)
+	_igual("ninguno está ya en Lumen", Array(LumenUI.nombres()).filter(func(n: String) -> bool: return Lumen.portadas().has(n)), [])
+	_igual("LumenUI.ESTACION es Textos.ESTACION", LumenUI.ESTACION, Textos.ESTACION)
+	_igual("LumenUI.RECURSO es Textos.RECURSO", LumenUI.RECURSO, Textos.RECURSO)
+	# Una partida llevada a su primer día, con alguien herido y el guardián herido
+	var S := Partida.newGame(46, "campana")
+	while S.fase != "dia" and S.fin == null:
+		Auto.autoPaso(S, "demanda")
+	var r: Dictionary = S.refugiados[0]
+	r.herido = true
+	S.guardian.heridoDias = 2
+	_igual("clamp", [LumenUI.clamp(5, 0, 3), LumenUI.clamp(-1.5, 0, 3), LumenUI.clamp(0.5, 0, 1)], [Azar.clamp(5, 0, 3), Azar.clamp(-1.5, 0, 3), Azar.clamp(0.5, 0, 1)])
+	_igual("ao", [LumenUI.ao({"g": "f"}), LumenUI.ao({"g": "m"})], ["a", "o"])
+	_igual("sig", [LumenUI.sig(5), LumenUI.sig(-2.5), LumenUI.sig(0)], [Diario.sig(5), Diario.sig(-2.5), Diario.sig(0)])
+	_igual("pct", [LumenUI.pct(0.25), LumenUI.pct(1)], [Diario.pct(0.25), Diario.pct(1)])
+	_igual("coma", [LumenUI.coma(1.5), LumenUI.coma(3), LumenUI.coma("2.25")], [Diario.coma(1.5), Diario.coma(3), Diario.coma("2.25")])
+	_igual("enBalas", [LumenUI.enBalas("municion", 3), LumenUI.enBalas("comida", 3)], [Diario.enBalas("municion", 3), Diario.enBalas("comida", 3)])
+	_igual("chelines", [LumenUI.chelines(1), LumenUI.chelines(30)], [Diario.chelines(1), Diario.chelines(30)])
+	_igual("porId devuelve el refugiado de la partida, no una copia", is_same(LumenUI.porId(S, r.id), r), true)
+	_igual("porId de nadie", LumenUI.porId(S, 999), null)
+	_igual("tipoDe", LumenUI.tipoDe(r), Refugiados.tipoDe(r))
+	_igual("presentacion", LumenUI.presentacion(r), Refugiados.presentacion(r))
+	_igual("pasadoDe", LumenUI.pasadoDe(r), Refugiados.pasadoDe(r))
+	_igual("tieneFiebre", LumenUI.tieneFiebre(r), Refugiados.tieneFiebre(r))
+	_igual("exp es el mismo diccionario de CONFIG", is_same(LumenUI.exp(r), Refugiados.exp(r)), true)
+	_igual("factorTarea", LumenUI.factorTarea(r, Refugiados.exp(r).get("destaca")), Refugiados.factorTarea(r, Refugiados.exp(r).get("destaca")))
+	_igual("esExclusiva", [LumenUI.esExclusiva("pescar"), LumenUI.esExclusiva("curar")], [Refugiados.esExclusiva("pescar"), Refugiados.esExclusiva("curar")])
+	_igual("examinadorDisponible", LumenUI.examinadorDisponible(S, r.id), Refugiados.examinadorDisponible(S, r.id))
+	_igual("puedeActuar", LumenUI.puedeActuar(S), Dia.puedeActuar(S))
+	_igual("puedeActuar, de día y con acciones", LumenUI.puedeActuar(S), true)
+	_igual("rendimientoAccion", [LumenUI.rendimientoAccion(S, "pescar"), LumenUI.rendimientoAccion(S, "agua")], [Dia.rendimientoAccion(S, "pescar"), Dia.rendimientoAccion(S, "agua")])
+	_igual("probQuedarse", [LumenUI.probQuedarse(r, false), LumenUI.probQuedarse(r, true)], [Barco.probQuedarse(r, false), Barco.probQuedarse(r, true)])
+	_igual("vendraOtroBarco", LumenUI.vendraOtroBarco(S), Barco.vendraOtroBarco(S))
+	# accionCurarGuardian cambia la partida: la misma partida, dos veces
+	var texto := Partida.aTexto(S)
+	var S1 := LumenUI.deTexto(texto)
+	var S2 := Partida.deTexto(texto)
+	_igual("accionCurarGuardian: lo devuelto", LumenUI.accionCurarGuardian(S1), Dia.accionCurarGuardian(S2))
+	_igual("accionCurarGuardian: la partida", LumenUI.aTexto(S1), Partida.aTexto(S2))
+	_igual("accionCurarGuardian ha hecho algo", Partida.aTexto(S1) != texto, true)
+
+
+# --------------------------- guardar y cargar ---------------------------
+
+## ¿Son a y b lo mismo, dato a dato y tipo a tipo? Un 3 no es un 3.0, los números con decimales se comparan bit a bit
+## (un NaN es igual a sí mismo, y 0.0 no es -0.0), las claves tienen que ser del mismo tipo (un StringName no es un
+## String) y estar en el mismo orden. Devuelve "" si lo son y, si no, dónde está la primera diferencia.
+func _diferencia(a: Variant, b: Variant, ruta: String = "") -> String:
+	if typeof(a) != typeof(b):
+		return "%s: %s (%s) ≠ %s (%s)" % [ruta, var_to_str(a).left(60), type_string(typeof(a)), var_to_str(b).left(60), type_string(typeof(b))]
+	match typeof(a):
+		TYPE_FLOAT:
+			var ba := PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0])
+			var bb := PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0])
+			ba.encode_double(0, a)
+			bb.encode_double(0, b)
+			return "" if ba == bb else "%s: %s ≠ %s" % [ruta, Js.texto(a), Js.texto(b)]
+		TYPE_ARRAY:
+			if a.size() != b.size():
+				return "%s: %d elementos ≠ %d" % [ruta, a.size(), b.size()]
+			if a.is_typed() != b.is_typed():
+				return "%s: una lista con tipo ≠ una sin tipo" % ruta
+			for i in a.size():
+				var d := _diferencia(a[i], b[i], "%s[%d]" % [ruta, i])
+				if d != "":
+					return d
+			return ""
+		TYPE_DICTIONARY:
+			var ka: Array = a.keys()
+			var kb: Array = b.keys()
+			if ka.size() != kb.size():
+				return "%s: %d claves ≠ %d" % [ruta, ka.size(), kb.size()]
+			for i in ka.size():
+				if typeof(ka[i]) != typeof(kb[i]) or ka[i] != kb[i]:
+					return "%s: la clave %d es %s (%s) ≠ %s (%s)" % [ruta, i, ka[i], type_string(typeof(ka[i])), kb[i], type_string(typeof(kb[i]))]
+				var d := _diferencia(a[ka[i]], b[kb[i]], "%s.%s" % [ruta, ka[i]])
+				if d != "":
+					return d
+			return ""
+	return "" if a == b else "%s: %s ≠ %s" % [ruta, var_to_str(a).left(60), var_to_str(b).left(60)]
+
+
+## Partida.aTexto y Partida.deTexto (y Js.para_json y Js.de_json, que hacen el trabajo): el texto que sale, y que al
+## volver no se pierde nada: ni un bit de los números con decimales, ni el tipo (int o float), ni el orden de las claves.
+func _guardar_y_cargar(numeros: Array) -> void:
+	_empezar("Partida.aTexto")
+	var S := {"v": "0.5.1", "rng": -1234567890, "dia": 3, "notoriedad": 2.5, "tres": 3.0, "fase": "día «uno»\n", "evento": null, "guardia": false,
+		"lista": [1, 1.0, "a", null, true, [], {}], "decisiones": {"3": {"pedido": true}, "10": {"pedido": false}, "nombre": "x"}}
+	var copia := S.duplicate(true)
+	var texto := Partida.aTexto(S)
+	_igual("el texto: una línea de JSON, los float como {\"f64\": hex} y los int tal cual", texto,
+		"{\"v\":\"0.5.1\",\"rng\":-1234567890,\"dia\":3,\"notoriedad\":{\"f64\":\"0000000000000440\"},\"tres\":{\"f64\":\"0000000000000840\"},\"fase\":\"día «uno»\\n\",\"evento\":null,\"guardia\":false,"
+		+ "\"lista\":[1,{\"f64\":\"000000000000f03f\"},\"a\",null,true,[],{}],\"decisiones\":{\"3\":{\"pedido\":true},\"10\":{\"pedido\":false},\"nombre\":\"x\"}}")
+	_igual("aTexto no toca la partida", _diferencia(S, copia), "")
+	_igual("con la misma partida, el mismo texto", Partida.aTexto(copia), texto)
+	_igual("LumenUI.aTexto es Partida.aTexto", LumenUI.aTexto(S), texto)
+
+	_empezar("Partida.deTexto")
+	var vuelta := Partida.deTexto(texto)
+	_igual("deTexto(aTexto(S)) es S, dato a dato y tipo a tipo", _diferencia(vuelta, S), "")
+	_igual("lo que era int vuelve int y lo que era float, float (también 3.0)", [typeof(vuelta.rng), typeof(vuelta.dia), typeof(vuelta.notoriedad), typeof(vuelta.tres), typeof(vuelta.lista[0]), typeof(vuelta.lista[1])],
+		[TYPE_INT, TYPE_INT, TYPE_FLOAT, TYPE_FLOAT, TYPE_INT, TYPE_FLOAT])
+	_igual("las claves, en su orden", [vuelta.keys(), vuelta.decisiones.keys()], [S.keys(), S.decisiones.keys()])
+	_igual("las claves de lo cargado, como las de un objeto de JavaScript", Js.claves_mal(vuelta), null)
+	_igual("es otra partida: no comparte nada con la guardada", is_same(vuelta, S) or is_same(vuelta.lista, S.lista) or is_same(vuelta.decisiones, S.decisiones), false)
+	_igual("cada vez, un diccionario nuevo", is_same(Partida.deTexto(texto), Partida.deTexto(texto)), false)
+	_igual("y vuelta a guardar, el mismo texto", Partida.aTexto(vuelta), texto)
+	_igual("LumenUI.deTexto es Partida.deTexto", _diferencia(LumenUI.deTexto(texto), vuelta), "")
+	# Lo que no es una partida guardada: {} y ni un error de Godot
+	var errores := _oreja.errores
+	for malo: String in ["", "hola", "{", "{\"dia\":3", "[1,2]", "7", "null", "\"texto\"", "{\"dia\":3}{", "{\"notoriedad\":{\"f64\":\"zz\"}}", "{\"notoriedad\":{\"f64\":\"-000000000000440\"}}",
+			"{\"lista\":[{\"f64\":\"00000000000004\"}]}", "{\"n\":{\"i64\":\"doce\"}}", "{\"f64\":\"0000000000000440\"}"]:
+		_igual("deTexto(%s)" % var_to_str(malo), Partida.deTexto(malo), {})
+	_igual("leer lo que no es una partida no da errores de Godot", _oreja.errores - errores, 0)
+	_igual("un objeto vacío es una partida vacía", Partida.deTexto("{}"), {})
+	_igual("un diccionario con la clave f64 que no es un número guardado se queda como está", _diferencia(Partida.deTexto("{\"a\":{\"f64\":3},\"b\":{\"f64\":\"0000000000000440\",\"x\":1}}"), {"a": {"f64": 3}, "b": {"f64": "0000000000000440", "x": 1}}), "")
+
+	_empezar("Js.para_json y Js.de_json")
+	# Los 2.000 números de las pruebas de Js.texto (enteros, decimales, enormes, diminutos): vuelven bit a bit y con su tipo
+	var lista := []
+	for c: Array in numeros:
+		lista.append_array(_formas(c[0]))
+	var raros := [0.0, -0.0, NAN, INF, -INF, 0.1 + 0.2, 5e-324, 1.7976931348623157e308, 9007199254740992.0, 0, -1, 2147483647, -2147483648, 4294967295,
+		9007199254740991, -9007199254740991, 9007199254740992, 9007199254740993, -9007199254740993, 9223372036854775807, -9223372036854775807 - 1]
+	lista.append_array(raros)
+	var numeros_de_vuelta: Variant = Partida.deTexto(Partida.aTexto({"n": lista})).get("n")
+	_igual("%d números (int y float, también NaN, ±infinito, -0.0 y enteros de más de 53 bits) vuelven bit a bit y con su tipo" % lista.size(), _diferencia(numeros_de_vuelta, lista), "")
+	_igual("un float va como sus 8 bytes", Js.para_json(2.5), {"f64": "0000000000000440"})
+	_igual("un float entero, también", Js.para_json(3.0), {"f64": "0000000000000840"})
+	_igual("un int va tal cual", Js.para_json(3), 3)
+	_igual("un int de más de 53 bits va como texto", Js.para_json(9007199254740993), {"i64": "9007199254740993"})
+	_igual("las claves que no son String van como String (y no se toca el original)", _diferencia(Js.para_json({&"a": 1, 7: 2}), {"a": 1, "7": 2}), "")
+	_igual("un StringName va como String", typeof(Js.para_json(&"faro")), TYPE_STRING)
+	_igual("de_json: los enteros leídos de un JSON (que llegan como float) son int", _diferencia(Js.de_json(JSON.parse_string("[3, -7, 0, 2.5, 4294967295]")), [3, -7, 0, 2.5, 4294967295]), "")
+	_igual("de_json: un entero que no cabe exacto en un float se queda como float", typeof(Js.de_json(1e300)), TYPE_FLOAT)
+	_igual("de_json devuelve una copia", is_same(Js.de_json(lista), lista), false)
+	var mal := []
+	_igual("de_json: un {\"f64\"} estropeado es null…", Js.de_json({"a": [{"f64": "zz"}], "b": {"i64": "x"}, "c": 1.0}, mal), {"a": [null], "b": null, "c": 1})
+	_igual("… y se apunta en la lista", mal, ["f64: zz", "i64: x"])
+	mal = []
+	_igual("para_json: lo que no cabe en un JSON es null…", Js.para_json({"a": [1, Vector2(1, 2)], "b": func() -> int: return 1}, mal), {"a": [1, null], "b": null})
+	_igual("… y su tipo se apunta en la lista", mal, ["Vector2", "Callable"])
+
+	_empezar("guardar y cargar una partida a medias")
+	# Lo que falla sin aTexto y deTexto: guardada con JSON.stringify y leída con JSON.parse, la partida vuelve con todos
+	# los números como float, y la noche da un error (S.dia % 3). Con deTexto vuelve como era, y la noche pasa
+	var P := Partida.newGame(46, "campana")
+	while P.fase != "dia" and P.fin == null:
+		Auto.autoPaso(P, "demanda")
+	var con_json: Variant = JSON.parse_string(Js.json(P))
+	_igual("con el JSON a secas, S.dia y S.rng vuelven como float (por eso no vale)", [typeof(con_json.dia), typeof(con_json.rng)], [TYPE_FLOAT, TYPE_FLOAT])
+	var Q := Partida.deTexto(Partida.aTexto(P))
+	_igual("con deTexto, la partida vuelve como era", _diferencia(Q, P), "")
+	_igual("S.dia, S.rng y los ids, int", [typeof(Q.dia), typeof(Q.rng), typeof(Q.refugiados[0].id), typeof(Q.sigId)], [TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT])
+	errores = _oreja.errores
+	Noche.night(P)
+	Noche.night(Q)
+	_igual("la noche de la partida cargada no da errores", _oreja.errores - errores, 0)
+	_igual("y es la misma noche que sin guardar", _diferencia(Q, P), "")
+	_igual("la noche ha pasado", [Q.fase, Q.noches], ["noche", 1])
+
+
+## Partidas enteras jugadas dos veces con el autojugador: una seguida y otra guardándola y cargándola después de cada
+## fase (Partida.aTexto y Partida.deTexto), y siguiendo con la cargada. Tras cada fase las dos tienen que ser idénticas,
+## dato a dato y tipo a tipo (S.rng incluido): la partida cargada sigue exactamente igual que la que no se guardó.
+## (Con el piloto del comparador, que hace de todo, y contra el núcleo web: el bloque G de tools/comparar-godot.cjs.)
+func _guardar_y_seguir() -> void:
+	_empezar("guardar y cargar en cada fase")
+	var fases := {}   # en qué fases se ha guardado y cargado, y cuántas veces
+	var finales := {}
+	var cargas := 0
+	for p: Array in PARTIDAS_GUARDADAS:
+		var que := "con la estrategia %s (semilla %d, %s%s)" % [var_to_str(p[0]), p[1], p[2], ", pidiendo que se queden" if p[3] else ""]
+		var A := Partida.newGame(p[1], p[2])   # la que se juega seguida
+		var B := Partida.newGame(p[1], p[2])   # la que se guarda y se carga
+		var bien := true
+		var n := 0
+		while bien and n < PASOS_GUARDADOS:
+			# Se guarda y se carga antes de cada fase (también antes de la primera, y con la partida ya acabada)
+			var texto := Partida.aTexto(B)
+			B = Partida.deTexto(texto)
+			cargas += 1
+			fases[A.fase] = fases.get(A.fase, 0) + 1
+			if B.is_empty():
+				bien = false
+				_igual("%s, fase %d (%s): lo guardado se puede cargar" % [que, n, A.fase], false, true)
+				break
+			var sigueA := Auto.autoPaso(A, p[0], p[3])
+			var sigueB := Auto.autoPaso(B, p[0], p[3])
+			n += 1
+			# var_to_bytes no perdona nada (ni un bit, ni un tipo, ni el orden de las claves) y es rápido; si no coinciden,
+			# _diferencia dice dónde
+			if var_to_bytes(B) != var_to_bytes(A) or sigueA != sigueB:
+				bien = false
+				var d := _diferencia(B, A)
+				_igual("%s, tras la fase %d (día %s): la partida cargada sigue igual que la seguida" % [que, n, A.dia], d if d != "" else ("una sigue y la otra no" if sigueA != sigueB else "no son idénticas"), "")
+			if not sigueA:
+				break
+		if bien:
+			_igual("%s: idénticas tras cada una de sus %d fases" % [que, n], [_diferencia(B, A), Js.json(B), Partida.aTexto(B), Js.claves_mal(B)], ["", Js.json(A), Partida.aTexto(A), null])
+			_igual("%s: la partida ha acabado" % que, A.fin != null, true)
+			if A.fin != null:
+				finales[A.fin.causa] = finales.get(A.fin.causa, 0) + 1
+	# Que las partidas pasan por donde tienen que pasar: se ha guardado en todas las fases, y hay finales distintos
+	for fase: String in ["inicio", "parte", "llegadas", "evento", "barco", "dia", "noche", "fin"]:
+		_igual("se ha guardado y cargado alguna vez en la fase «%s»" % fase, fases.get(fase, 0) > 0, true)
+	_igual("las partidas acaban de más de una manera (%s)" % [finales], finales.size() > 1, true)
+	print("  guardar y cargar: %d partidas, %d veces guardadas y cargadas (%s); finales: %s" % [PARTIDAS_GUARDADAS.size(), cargas, fases, finales])

@@ -28,7 +28,7 @@ static func llegaBarco(S: Dictionary) -> Dictionary:
 		Js.poner_clave_numerica(S.barco.decisiones, r.id, { "estado": "embarca", "pedido": false })
 	Diario.decir(S, "El barco fondea frente al faro. Bajan el lote y te pagan las noches de luz: " + Diario.chelines(cobro) + ".", "bueno")
 	if not S.muelle.is_empty():
-		Diario.decir(S, Diario.lista(S.muelle.map(func(r: Dictionary) -> String: return r.nombre)) + " " + ("esperan" if S.muelle.size() > 1 else "espera") + " ya en el muelle, con el hatillo al hombro.")
+		Diario.decir(S, Diario.lista(Refugiados.nombres(S.muelle)) + " " + ("esperan" if S.muelle.size() > 1 else "espera") + " ya en el muelle, con el hatillo al hombro.")
 	if seVaGuardia:
 		Diario.decir(S, "El guardia a sueldo recoge su fusil y sube a la chalupa sin despedirse. Su contrato acababa hoy.")
 	S.fase = "barco"
@@ -41,7 +41,7 @@ static func probQuedarse(r: Dictionary, conOferta: bool) -> float:
 
 static func enElMuelle(S: Dictionary, id: Variant) -> Variant:
 	for r: Dictionary in S.muelle:
-		if Refugiados._es_su_id(r, id):
+		if Js.mismo_numero(r.id, id):
 			return r
 	return null
 
@@ -79,7 +79,7 @@ static func pedirQuedarse(S: Dictionary, id: Variant, oferta: Variant = null) ->
 	if conDinero and S.dinero < C.ofertaDinero:
 		return false
 	d.pedido = true
-	if Azar.chance(S, probQuedarse(r, _cierto(oferta))):
+	if Azar.chance(S, probQuedarse(r, Js.cierto(oferta))):
 		d.estado = "queda"
 		if conComida:
 			S.comida -= C.ofertaComida
@@ -91,16 +91,6 @@ static func pedirQuedarse(S: Dictionary, id: Variant, oferta: Variant = null) ->
 		Diario.decir(S, r.nombre + " ni se lo piensa. «He venido por el barco, no por el faro». Sube a la pasarela." if delMuelle != null
 			else r.nombre + " niega con la cabeza. «Aquí solo se espera». Sube a la pasarela.")
 	return true
-
-
-## «!!x» de JavaScript: lo que vale como «sí». Una lista o un diccionario vacíos valen como «sí» (en GDScript, como
-## «no») y un NaN, como «no» (en GDScript, como «sí»).
-static func _cierto(x: Variant) -> bool:
-	if x is Array or x is Dictionary:
-		return true
-	if x is float and is_nan(x):
-		return false
-	return true if x else false
 
 
 ## Embarca a todos los que no se quedan (los del faro y los del muelle): pasaje y reputación.
@@ -127,7 +117,7 @@ static func embarcar(S: Dictionary) -> bool:
 			nA += 1
 		if r.mordido and Azar.chance(S, C.probDescubrirMordido):
 			desc += 1
-		var i := _indice(S.muelle, r)
+		var i := Js.indice(S.muelle, r)
 		if i >= 0:
 			S.muelle.remove_at(i)
 		else:
@@ -157,18 +147,10 @@ static func embarcar(S: Dictionary) -> bool:
 	return true
 
 
-## lista.indexOf(x) de JavaScript con un objeto: la posición de ese mismo diccionario (no de uno igual), o -1.
-static func _indice(lista: Array, x: Variant) -> int:
-	for i in lista.size():
-		if is_same(lista[i], x):
-			return i
-	return -1
-
-
 ## Compra n unidades en la tienda del barco.
 static func comprar(S: Dictionary, recurso: Variant, n: Variant = null) -> bool:
 	var precio: Variant = Config.CONFIG.barco.precios.get(recurso)
-	if not _cierto(n):
+	if not Js.cierto(n):
 		n = 1   # n || 1
 	if S.fase != "barco" or S.barco == null or precio == null:
 		return false

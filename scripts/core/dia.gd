@@ -42,15 +42,10 @@ static func morning(S: Dictionary) -> Dictionary:
 	Diario.decir(S, Textos.CLIMA["lluvia" if S.hoy.lluvia else "seco"][S.demanda - 1], "clima")
 	if esDiaDeBarco(S):
 		Diario.decir(S, "Hoy se espera el barco de suministros." + (
-			" " + Diario.lista(_nombres(S.muelle)) + " " + ("siguen" if S.muelle.size() > 1 else "sigue") + " en el muelle, mirando el horizonte." if not S.muelle.is_empty() else ""), "bueno")
+			" " + Diario.lista(Refugiados.nombres(S.muelle)) + " " + ("siguen" if S.muelle.size() > 1 else "sigue") + " en el muelle, mirando el horizonte." if not S.muelle.is_empty() else ""), "bueno")
 	generarLlegadas(S)
 	S.fase = "parte"
 	return S
-
-
-## Los nombres de una lista de refugiados (el «.map(r => r.nombre)» del original).
-static func _nombres(refs: Array) -> Array:
-	return refs.map(func(r: Dictionary) -> String: return r.nombre)
 
 
 ## El parte de la mañana empieza por la fecha (v0.5.0): semana y día, y la estación el día en que empieza (con lo que cambia).
@@ -166,7 +161,7 @@ static func cierreTransformado(S: Dictionary, z: Dictionary, victima: Variant) -
 				k.nombre + " " + Textos.le(z) + " esperó detrás de la puerta con el hacha de la leña. Un solo golpe. Luego se sentó en el suelo y no dijo nada."
 			])
 		"varios":
-			var nombres := Diario.lista(_nombres(capaces.slice(0, 3)))
+			var nombres := Diario.lista(Refugiados.nombres(capaces.slice(0, 3)))
 			return Azar.pick(S, [
 				"Entre " + nombres + " " + Textos.le(z) + " acorralaron contra el fogón y acabaron con " + pron + " a golpes de remo. Nadie ha dicho una palabra desde entonces.",
 				nombres + " " + Textos.le(z) + " sujetaron contra el suelo hasta que alguien encontró el martillo. Lo hicieron entre todos, para que no pesara sobre nadie."
@@ -177,14 +172,6 @@ static func cierreTransformado(S: Dictionary, z: Dictionary, victima: Variant) -
 	])
 
 
-## lista.indexOf(x) de JavaScript con un objeto: la posición de ese mismo diccionario (no de uno igual), o -1.
-static func _indice(lista: Array, x: Variant) -> int:
-	for i in lista.size():
-		if is_same(lista[i], x):
-			return i
-	return -1
-
-
 static func parteDeLaManana(S: Dictionary) -> void:
 	var B: Dictionary = Config.CONFIG.mordedura
 	var M: Dictionary = Config.CONFIG.moral
@@ -192,7 +179,7 @@ static func parteDeLaManana(S: Dictionary) -> void:
 	for z: Dictionary in S.muelle.filter(func(r: Dictionary) -> bool: return r.mordido and r.turnos <= 0):
 		# S.muelle.splice(S.muelle.indexOf(z), 1). (Si no estuviera, el splice(-1, 1) del original quitaría al último;
 		# no puede pasar: z sale de la propia lista y solo se quita aquí.)
-		var i := _indice(S.muelle, z)
+		var i := Js.indice(S.muelle, z)
 		if not S.muelle.is_empty():
 			S.muelle.remove_at(i if i >= 0 else S.muelle.size() - 1)
 		S.stats.muertos += 1
@@ -200,7 +187,7 @@ static func parteDeLaManana(S: Dictionary) -> void:
 		Diario.decir(S, "En la caseta del muelle, " + z.nombre + " se transformó durante la noche. Al alba seguía arañando la puerta por dentro. Bajaste tú, con el hacha de incendios" + ("; los demás del muelle miraban desde las rocas" if not S.muelle.is_empty() else "") + ".", "malo")
 	# 1. Transformaciones durante la noche: siempre hay que acabar con el transformado
 	for z: Dictionary in S.refugiados.filter(func(r: Dictionary) -> bool: return r.mordido and r.turnos <= 0):
-		if _indice(S.refugiados, z) < 0:
+		if Js.indice(S.refugiados, z) < 0:
 			continue
 		Refugiados.quitar(S, z)
 		S.stats.muertos += 1
@@ -317,7 +304,7 @@ static func resolverLlegada(S: Dictionary, acoger: Variant) -> bool:
 		return false
 	var r: Dictionary = S.llegadas[0]
 	var alMuelle := esDiaDeBarco(S)
-	if acoger:
+	if Js.cierto(acoger):   # un sí o un no de JavaScript: [] y {} acogen, NaN rechaza
 		if not alMuelle and Refugiados.camasLibres(S) <= 0:
 			return false
 		S.llegadas.pop_front()

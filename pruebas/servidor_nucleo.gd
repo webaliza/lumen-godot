@@ -26,6 +26,10 @@ extends SceneTree
 ##   {"op":"nueva","semilla":n,"modo":"campana"}   → {"estado": {…}}
 ##   {"op":"llamar","fn":"morning","args":[…],"conEstado":true} → {"ret": …, "esEstado": bool, "estado": {…}}
 ##   {"op":"fijar","estado":{…}}                   → {"ok": true}   (sustituye la partida)
+##   {"op":"guardarYCargar","siempre":true}        → {"ok": true, "veces": n}   (desde ahora, y hasta que llegue con false:
+##                                                    después de cada «nueva» y de cada «llamar», la partida se guarda en un
+##                                                    texto con Partida.aTexto y se sigue con la que devuelve Partida.deTexto.
+##                                                    veces: las que se ha guardado y cargado desde la orden anterior)
 ## Y además: {"noPortada": nombre} si Lumen todavía no tiene eso; {"error": true} si la función falla (Godot no tiene
 ## excepciones: un error de script durante la llamada cuenta como la excepción de JavaScript); y {"error": true,
 ## "motivo": …} si lo que falla no es el núcleo:
@@ -33,8 +37,10 @@ extends SceneTree
 ##   · "error interno del servidor": Godot ha dado un error mientras se atendía la orden, fuera de la llamada al núcleo
 ##     (a la orden le falta un campo, el estado de «fijar» no se puede leer…).
 ##   · "orden de claves JS en <ruta>": lo que se iba a contestar a «nueva» o a «llamar» no tiene las claves como las
-##     tendría un objeto de JavaScript (ver claves_mal). Quien lee el JSON con JavaScript no lo vería: al leerlo, las
+##     tendría un objeto de JavaScript (ver Js.claves_mal). Quien lee el JSON con JavaScript no lo vería: al leerlo, las
 ##     claves numéricas se le colocan solas.
+##   · "guardar y cargar: …": con «guardarYCargar», la partida no se puede guardar, o la que se carga no es, dato a
+##     dato y tipo a tipo, la que se guardó (ver _guardar_y_cargar).
 ##
 ## En «llamar»: con "conEstado": false la función no recibe la partida como primer argumento; un argumento {"ref": id}
 ## es el refugiado con ese id (en refugiados, llegadas o muelle de la partida), o null; los argumentos de más se
@@ -45,12 +51,11 @@ extends SceneTree
 ## Hacia dentro no: el lector de JSON de Godot se desvía en el último bit con uno de cada diez números con decimales.
 ## Por eso el comparador manda cada número que no sea un entero corriente como {"f64": "<sus 8 bytes en hexadecimal>"},
 ## y aquí se deshace. Los enteros llegan como float (el JSON de Godot no distingue) y se pasan a int, que es lo que
-## espera el núcleo (ids, semillas, niveles de luz…).
+## espera el núcleo (ids, semillas, niveles de luz…). Las dos cosas las hace Js.de_json, la misma función con la que el
+## núcleo carga una partida guardada (Partida.deTexto).
 
 const LECTURA := 65536   # lo más que se lee de una vez; las líneas más largas llegan en varios trozos
 const VACIAS_PARA_CERRAR := 3   # lecturas vacías seguidas que quieren decir que la entrada se ha cerrado
-const INDICE_MAX := 4294967294   # el mayor «índice» de JavaScript (2^32 - 2)
-const ENTERO_SEGURO := 9007199254740992.0
 
 
 ## Cuenta los errores que da Godot (de script o del motor) mientras se ejecuta una función del núcleo.
@@ -67,6 +72,8 @@ var _parametros := {}          # función de Lumen → cuántos parámetros admi
 var _partida: Variant = null   # el estado de la partida (Dictionary), o null si aún no hay
 var _oreja := Oreja.new()
 var _errores_vistos := 0       # errores de Godot que ya tienen dueño (los de una llamada al núcleo: son su {"error": true})
+var _guardar_siempre := false  # con «guardarYCargar»: la partida se guarda y se vuelve a cargar tras cada «nueva» y cada «llamar»
+var _veces_guardada := 0       # las veces que se ha guardado y cargado desde la última orden «guardarYCargar»
 
 
 func _init() -> void:
@@ -155,6 +162,9 @@ func _atender(o: Dictionary) -> Dictionary:
 			if _fallo_del_nucleo() or not S is Dictionary:
 				return {"error": true}
 			_partida = S
+			var mal := _guardar_y_cargar()
+			if mal != "":
+				return {"error": true, "motivo": mal}
 			return _con_las_claves_en_orden({"estado": _partida})
 		"llamar":
 			return _llamar(o)
@@ -164,6 +174,11 @@ func _atender(o: Dictionary) -> Dictionary:
 				return {"error": true, "motivo": "el estado de «fijar» no es un objeto"}
 			_partida = estado
 			return {"ok": true}
+		"guardarYCargar":
+			_guardar_siempre = Js.cierto(o.get("siempre"))
+			var veces := _veces_guardada
+			_veces_guardada = 0
+			return {"ok": true, "veces": veces}
 	return {"error": true, "motivo": "orden desconocida: %s" % [o.get("op")]}
 
 
@@ -186,6 +201,9 @@ func _llamar(o: Dictionary) -> Dictionary:
 	if _fallo_del_nucleo():
 		return {"error": true}
 	var es_estado: bool = ret is Dictionary and _partida is Dictionary and is_same(ret, _partida)
+	var mal := _guardar_y_cargar()   # lo que se contesta (y con lo que se sigue) es ya la partida cargada
+	if mal != "":
+		return {"error": true, "motivo": mal}
 	var respuesta := {"ret": null if es_estado else ret, "esEstado": es_estado}
 	if not o.get("sinEstado", false):
 		respuesta["estado"] = _partida
@@ -200,56 +218,43 @@ func _fallo_del_nucleo() -> bool:
 	return fallo
 
 
+## Con «guardarYCargar» puesto (y una partida): guarda la partida en un texto (Partida.aTexto), la carga de ese texto
+## (Partida.deTexto) y desde aquí se sigue con la cargada. Devuelve "" si todo va bien y, si no, el motivo: Godot da un
+## error al guardar o al cargar, el texto no se puede leer, o la partida cargada no es, dato a dato y tipo a tipo, la que
+## se guardó. Eso último se mira con var_to_bytes, que no perdona nada: un 3 no es un 3.0, un número con decimales
+## tiene que volver bit a bit, las claves tienen que ser String y estar en su orden. Que además se siga jugando igual
+## lo ve el comparador, llamada a llamada.
+func _guardar_y_cargar() -> String:
+	if not _guardar_siempre or not _partida is Dictionary:
+		return ""
+	var errores := _oreja.errores
+	var texto := Partida.aTexto(_partida)
+	var cargada := Partida.deTexto(texto)
+	if _oreja.errores != errores:
+		_errores_vistos = _oreja.errores
+		return "guardar y cargar: Godot da un error al guardar o al cargar la partida"
+	if cargada.is_empty() and not _partida.is_empty():
+		return "guardar y cargar: Partida.deTexto no lee lo que escribe Partida.aTexto"
+	if var_to_bytes(cargada) != var_to_bytes(_partida):
+		var otra_vez := Partida.aTexto(cargada)
+		if otra_vez == texto:
+			return "guardar y cargar: la partida cargada no es la guardada (en algo que el texto no dice: el tipo de una clave o de una lista)"
+		var i := 0
+		while i < texto.length() and i < otra_vez.length() and texto[i] == otra_vez[i]:
+			i += 1
+		return "guardar y cargar: la partida cargada no es la guardada (se guardó …%s y, al cargarla, es …%s)" % [texto.substr(maxi(0, i - 60), 120), otra_vez.substr(maxi(0, i - 60), 120)]
+	_partida = cargada
+	_veces_guardada += 1
+	return ""
+
+
 ## La respuesta, si sus diccionarios tienen las claves como un objeto de JavaScript; si no, el error que lo dice.
 func _con_las_claves_en_orden(respuesta: Dictionary) -> Dictionary:
 	for parte: String in ["ret", "estado"]:
-		var mal: Variant = claves_mal(respuesta.get(parte))
+		var mal: Variant = Js.claves_mal(respuesta.get(parte))
 		if mal != null:
 			return {"error": true, "motivo": "orden de claves JS en %s%s" % [parte, mal]}
 	return respuesta
-
-
-## Busca en v (y en todo lo que lleve dentro) un diccionario cuyas claves no estén como las de un objeto de JavaScript:
-## todas de texto y, si alguna es un «índice» (un entero de 0 a 2^32 - 2 escrito sin adornos: "0", "7", "12"; no "07" ni
-## "-1"), los índices primero y de menor a mayor. Un objeto de JavaScript las tiene siempre así, se pongan en el orden
-## que se pongan; un Dictionary de Godot, en el orden en que se pusieron (para eso está Js.poner_clave_numerica).
-## Devuelve null si todo está bien y, si no, la ruta del primer diccionario que falla, vista desde v ("" si es el propio v).
-## Es «static» para que pruebas/pruebas.gd la pueda probar sin arrancar el servidor.
-## Se llama con el estado entero en cada respuesta: por eso solo entra en lo que es diccionario o lista, y mira primero
-## lo que casi nunca pasa (que una clave empiece por una cifra).
-static func claves_mal(v: Variant) -> Variant:
-	var tipo := typeof(v)
-	if tipo == TYPE_DICTIONARY:
-		var ultimo := -1
-		var hay_texto := false
-		for k: Variant in v:
-			if typeof(k) != TYPE_STRING:
-				return ""
-			var c: String = k
-			# Solo puede ser un índice si empieza por una cifra («:» es el carácter que sigue al «9») y no tiene más
-			# de diez (con más, además, no cabría en un entero de Godot)
-			if c < ":" and c >= "0" and c.length() <= 10 and c.is_valid_int() and str(int(c)) == c and int(c) <= INDICE_MAX:
-				if hay_texto or int(c) < ultimo:
-					return ""
-				ultimo = int(c)
-			else:
-				hay_texto = true
-			var x: Variant = v[k]
-			var t := typeof(x)
-			if t == TYPE_DICTIONARY or t == TYPE_ARRAY:
-				var mal: Variant = claves_mal(x)
-				if mal != null:
-					return ".%s%s" % [k, mal]
-	elif tipo == TYPE_ARRAY:
-		var i := 0
-		for x: Variant in v:
-			var t := typeof(x)
-			if t == TYPE_DICTIONARY or t == TYPE_ARRAY:
-				var mal: Variant = claves_mal(x)
-				if mal != null:
-					return "[%d]%s" % [i, mal]
-			i += 1
-	return null
 
 
 func _portada(nombre: String) -> bool:
@@ -268,24 +273,15 @@ func _argumento(a: Variant) -> Variant:
 	return _de_json(a)
 
 
-## Lo leído del JSON, como lo espera el núcleo: los enteros como int y los {"f64": hex} como el número que son.
+## Lo leído del JSON, como lo espera el núcleo: los enteros como int y los {"f64": hex} como el número que son
+## (Js.de_json, la misma función con la que el núcleo carga una partida guardada). Un {"f64": …} que no se puede leer
+## es un error de la orden: se da por la salida de error y _responder contesta «error interno del servidor».
 func _de_json(v: Variant) -> Variant:
-	match typeof(v):
-		TYPE_FLOAT:
-			return int(v) if v == floorf(v) and absf(v) < ENTERO_SEGURO else v
-		TYPE_ARRAY:
-			var lista := []
-			for x: Variant in v:
-				lista.append(_de_json(x))
-			return lista
-		TYPE_DICTIONARY:
-			if v.size() == 1 and v.get("f64") is String:
-				return (v.f64 as String).hex_decode().decode_double(0)
-			var d := {}
-			for k: Variant in v:
-				d[k] = _de_json(v[k])
-			return d
-	return v
+	var mal := []
+	var leido: Variant = Js.de_json(v, mal)
+	if not mal.is_empty():
+		push_error("servidor del núcleo: la orden trae un número que no se puede leer ({%s})" % mal[0])
+	return leido
 
 
 ## Un dato del núcleo como lo dejaría JSON.stringify: sin las propiedades que son funciones (en una lista, null).

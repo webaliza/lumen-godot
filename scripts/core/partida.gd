@@ -7,6 +7,10 @@ class_name Partida
 ## El estado de la partida es un Dictionary con las claves de la interfaz Estado de TypeScript, en el orden en que las
 ## pone newGame. accionesDia no está hasta que empieza el primer día (la pone empezarDia): es una clave que no existe,
 ## no un null.
+##
+## Y dos funciones que no están en el núcleo web (allí guarda la interfaz, con JSON.stringify y JSON.parse, que en
+## JavaScript no pierden nada): aTexto y deTexto, para guardar una partida y volver a cargarla. No son reglas, ni
+## saben de archivos ni de ranuras (eso es de la fase G1): solo pasan el estado a un texto y el texto al estado.
 
 
 ## Crea una partida nueva. Devuelve el estado completo (serializable). El modo no cambia nada del primer día: con la misma
@@ -59,7 +63,7 @@ static func resumenPartida(S: Dictionary, fecha: Variant = null) -> Dictionary:
 	for n: Dictionary in conLuz:
 		suma += n.luz
 	return {
-		"fecha": fecha if fecha else "", "version": Config.CONFIG.version, "semilla": S.semilla, "modo": S.modo,
+		"fecha": fecha if Js.cierto(fecha) else "", "version": Config.CONFIG.version, "semilla": S.semilla, "modo": S.modo,
 		"dias": S.noches, "puntos": puntuacion(S), "causa": S.fin.causa if S.fin != null else "en curso", "capitulo": S.capitulo,
 		"acogidos": E.acogidos, "rechazados": E.rechazados, "echados": E.echados, "muertos": E.muertos, "marchados": E.marchados,
 		"adultosEmbarcados": E.adultosEmbarcados, "ninosEmbarcados": E.ninosEmbarcados,
@@ -69,6 +73,40 @@ static func resumenPartida(S: Dictionary, fecha: Variant = null) -> Dictionary:
 		"asaltosConDano": E.asaltosConDano, "transformaciones": E.transformaciones,
 		"diario": S.diario.duplicate()   # otra lista con las mismas notas dentro, como el slice() del original
 	}
+
+
+# ------------------------------ guardar y cargar ------------------------------
+
+## El estado de la partida como texto, para guardarlo: JSON en una sola línea, con las claves en su orden. Con el
+## mismo estado sale siempre el mismo texto, y deTexto(aTexto(S)) es una partida idéntica a S: mismos valores (los
+## números con decimales, bit a bit), mismos tipos (lo que era int vuelve int y lo que era float, float) y mismas
+## claves en el mismo orden. Seguir jugando con ella da lo mismo, tirada a tirada, que seguir con S.
+## Los números con decimales no van como «2.4»: van como {"f64": "<8 bytes en hexadecimal>"} (ver Js.para_json), porque
+## el lector de JSON de Godot no siempre devuelve el mismo número que se escribió. No se toca S.
+## Ojo: no vale guardar con JSON.stringify y cargar con JSON.parse a secas: todos los números vuelven como float, y el
+## núcleo deja de funcionar (S.dia % 3 da un error en la noche) o se desvía (S.notoriedad, S.lampara…).
+## Si en el estado hubiera algo que no cabe en un JSON (una función, un objeto: sería un fallo del programa, el núcleo
+## no pone nada así), no se guarda a medias: Godot da un error y se devuelve "".
+static func aTexto(S: Dictionary) -> String:
+	var mal := []
+	var listo: Variant = Js.para_json(S, mal)
+	if not mal.is_empty():
+		push_error("Partida.aTexto: en el estado hay algo que no se puede guardar (%s)" % ", ".join(PackedStringArray(mal)))
+		return ""
+	return Js.json(listo)
+
+
+## La partida que hay en un texto escrito por aTexto (un Dictionary nuevo cada vez), o {} si el texto no es el de una
+## partida: no es JSON, no es un objeto o trae un número que no se puede leer (un {"f64": …} estropeado). No mira nada
+## más: ni la versión (S.v) ni que no falte ninguna clave; poner al día las partidas guardadas con otra versión será
+## cosa de quien las guarde (fase G1).
+static func deTexto(t: String) -> Dictionary:
+	var lector := JSON.new()
+	if lector.parse(t) != OK or not lector.data is Dictionary:
+		return {}
+	var mal := []
+	var S: Variant = Js.de_json(lector.data, mal)
+	return S if S is Dictionary and mal.is_empty() else {}
 
 
 ## Cambia la reputación (la tocan el naufragio, el barco y la noche). Si llega a cero, la Compañía despide al guardián.

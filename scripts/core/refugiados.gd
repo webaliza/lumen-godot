@@ -34,17 +34,18 @@ static func pasadoDe(r: Dictionary) -> String:
 	return Textos.EXPERIENCIAS[r.exp].pasado.call(r)
 
 
-## r.id === id de JavaScript: lo que no es un número no es el id de nadie (en GDScript, comparar un número con un texto
-## es un error, no un «no»).
-static func _es_su_id(r: Dictionary, id: Variant) -> bool:
-	return (typeof(id) == TYPE_INT or typeof(id) == TYPE_FLOAT) and r.id == id
-
-
+## Quien tiene ese id, de los de dentro, o null. «r.id === id» de JavaScript: lo que no es un número no es el id de nadie
+## (Js.mismo_numero: en GDScript, comparar un número con un texto es un error, no un «no»).
 static func porId(S: Dictionary, id: Variant) -> Variant:
 	for r: Dictionary in S.refugiados:
-		if _es_su_id(r, id):
+		if Js.mismo_numero(r.id, id):
 			return r
 	return null
+
+
+## Los nombres de una lista de refugiados (el «.map(r => r.nombre)» del original, que no tiene una función para esto).
+static func nombres(refs: Array) -> Array:
+	return refs.map(func(r: Dictionary) -> String: return r.nombre)
 
 
 static func quitar(S: Dictionary, r: Variant) -> void:
@@ -70,7 +71,7 @@ static func moralGrupo(S: Dictionary, refs: Array, d: Variant, causa: String, et
 		return
 	for r: Dictionary in refs:
 		cambiarMoral(r, d)
-	var quien := Diario.lista(refs.map(func(r: Dictionary) -> String: return r.nombre))
+	var quien := Diario.lista(nombres(refs))
 	if refs.size() > 1:
 		quien = etiqueta if etiqueta else ("todos" if refs.size() == S.refugiados.size() else quien)
 	Diario.decir(S, "Moral " + Diario.sig(d) + " a " + quien + ": " + causa + ".", "moral")
@@ -254,7 +255,7 @@ static func personas(S: Dictionary) -> int:
 static func examinadorDisponible(S: Dictionary, salvoId: Variant) -> Variant:
 	var mejor: Variant = null
 	for r: Dictionary in S.refugiados:
-		if not Refugiados.exp(r).get("aciertoExamen") or not puedeTrabajar(r) or _es_su_id(r, salvoId):
+		if not Refugiados.exp(r).get("aciertoExamen") or not puedeTrabajar(r) or Js.mismo_numero(r.id, salvoId):
 			continue
 		if mejor == null or Refugiados.exp(r).aciertoExamen > Refugiados.exp(mejor).aciertoExamen:
 			mejor = r
@@ -392,7 +393,7 @@ static func asignarTarea(S: Dictionary, id: Variant, tarea: Variant) -> bool:
 
 static func ponerCuarentena(S: Dictionary, id: Variant, si: Variant) -> bool:
 	var r: Variant = porId(S, id)
-	var encerrar: bool = true if si else false
+	var encerrar := Js.cierto(si)   # !!si: un sí o un no de JavaScript ([] y {} encierran, NaN abre)
 	if r == null or r.cuarentena == encerrar:
 		return false
 	r.cuarentena = encerrar

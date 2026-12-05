@@ -142,6 +142,16 @@ function mulberry32(semilla) {
   igual('y vuelve a ser la de antes, bit a bit', await porDia(), deFabrica);
   igual('config con una ruta que no existe', await pedir('{"op":"config","ruta":"no.existe.nada","valor":1}'), [INTERNO]);
 
+  /* --- la orden «guardarYCargar»: la partida se guarda y se vuelve a cargar tras cada «nueva» y cada «llamar» --- */
+  const NUEVA = '{"op":"nueva","semilla":46,"modo":"campana"}', MANANA = '{"op":"llamar","fn":"morning","args":[]}';
+  const seguida = await pedir(NUEVA, MANANA, MANANA);
+  igual('una partida y su primera mañana', [typeof seguida[0].estado.rng, seguida[1].esEstado, seguida[1].estado.fase], ['number', true, 'parte']);
+  igual('guardarYCargar se pone (y hasta ahora no se había guardado nada)', await pedir('{"op":"guardarYCargar","siempre":true}'), [{ ok: true, veces: 0 }]);
+  igual('con guardarYCargar, la partida es la misma que sin guardar', await pedir(NUEVA, MANANA, MANANA), seguida);
+  igual('guardarYCargar se quita, y dice cuántas veces se ha guardado y cargado', await pedir('{"op":"guardarYCargar","siempre":false}'), [{ ok: true, veces: 3 }]);
+  igual('sin guardarYCargar, la partida sigue siendo la misma', await pedir(NUEVA, MANANA, MANANA), seguida);
+  igual('y ya no se guarda', await pedir('{"op":"guardarYCargar"}'), [{ ok: true, veces: 0 }]);
+
   /* --- el orden de las claves de JavaScript en lo que se contesta --- */
   const claves = async (que, estado, esperado) => {
     igual(`fijar (${que})`, await pedir(`{"op":"fijar","estado":${estado}}`), [{ ok: true }]);

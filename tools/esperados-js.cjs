@@ -13,6 +13,7 @@
 //   div:        [[a, b, hex a / b]…]                         divisiones de dos enteros
 //   mod:        [[hex a, hex b, hex a % b]…]                 restos con decimales y negativos
 //   orden:      { entrada: [{id, clave}…], ascendente: [id…], descendente: [id…] }   50 objetos con empates
+//   cierto:     [[{hex: x} o {v: valor}, !!valor]…]          lo que vale por «sí» y por «no» (números, textos, listas, objetos, null)
 //   mulberry32: { "<semilla>": [tirada × 2^32…] }            10.000 tiradas de las semillas 0, 1, 46 y 0xffffffff
 //   azar:       { semilla, pasos: [[función, argumentos…, resultado]…], rngFinal }   las tiradas de azar.ts, seguidas, sobre
 //               un mismo estado: ['rInt', a, b, r], ['pick', lista, elegido], ['chance', hex p, r], ['redondeoAzar', hex x, r]
@@ -101,6 +102,10 @@ hasta(paraTexto, 2000, i => {
     default: return Math.round(rng() * 1e6) / Math.pow(10, entero(0, 6));
   }
 });
+
+/* --- !!x: lo que vale por «sí» en JavaScript. Los números van en hexadecimal (un NaN o un -0 no caben en un JSON) --- */
+const paraCierto = [true, false, null, 0, -0, 1, -1, 0.5, -0.5, NaN, Infinity, -Infinity, 5e-324, '', '0', 'false', 'no', ' ', 'faro', [], [0], [[]], [null], {}, { a: 0 }, { f64: 0 }];
+const cierto = paraCierto.map(v => [typeof v === 'number' ? { hex: hex(v) } : { v }, !!v]);
 
 /* --- toFixed: redondea el valor exacto que hay en memoria (1.005 es 1.00499…, y sale «1.00») y las mitades exactas suben --- */
 const paraFixed = [1.005, 2.45, 8.35, -1.25, 1.25, 0.125, 0.375, 0.05, 0.25, 0.35, 0.45, 2.5, -2.5, 0.5, -0.5, 0, -0, -0.04, -0.05, 0.04, 0.005, 0.015, 0.025, 1.45, 1.55,
@@ -304,7 +309,8 @@ const partida = { nuevas: [], sinNadie: [], escenarios: [] };
     const claves = Object.keys(S), inicio = cambios();
     const todos = () => S.refugiados.concat(S.llegadas, S.muelle);
     const busca = id => todos().find(r => r.id === id) || null;
-    const real = a => (a && a.ref !== undefined ? busca(a.ref) : a && a.refs ? a.refs.map(id => (id === null ? null : busca(id))) : copia(a));
+    // (Un NaN no pasa por «copia»: JSON lo convertiría en null. Al archivo va, como los demás números, en hexadecimal.)
+    const real = a => (a && a.ref !== undefined ? busca(a.ref) : a && a.refs ? a.refs.map(id => (id === null ? null : busca(id))) : Number.isNaN(a) ? a : copia(a));
     return {
       S,
       /** Llama a una función del núcleo (con el estado delante, si lo recibe) y apunta lo que devuelve y lo que cambia. */
@@ -487,6 +493,21 @@ const partida = { nuevas: [], sinNadie: [], escenarios: [] };
     E.poner(['despedido'], false); E.poner(['reputacion'], 0.25); E.llamar('cambiarRep', -0.25);
     E.llamar('terminar', 'despido'); resumenes();
     E.poner(['noches'], 40); E.llamar('terminar', 'torre'); resumenes();
+    E.cerrar();
+  }
+
+  { // 5b · Lo que vale por «sí» y por «no» en JavaScript, donde el núcleo recibe un sí o un no de fuera (Js.cierto):
+    // una lista y un objeto vacíos valen por «sí» (en GDScript, por «no») y un NaN, por «no» (en GDScript, por «sí»)
+    const E = escenario('el sí y el no de JavaScript', 51, 'campana'), S = E.S;
+    const id = S.refugiados[0].id;
+    // ponerCuarentena(S, id, si): «!!si». Cada llamada cambia de verdad el cuarto (o no hace nada, si ya estaba así)
+    for (const si of [[], [], 0, {}, '', 'no', NaN, 1, null, [0], false, { a: 1 }, -0.5, true, true, NaN]) E.llamar('ponerCuarentena', id, si);
+    // resolverLlegada(S, acoger): «if (acoger)». Seis en la puerta: con [], {} y [0] entran; con NaN, '' y 0, no
+    for (let i = 0; i < 6; i++) E.meter('llegadas', { adulto: true, sano: true });
+    E.poner(['fase'], 'llegadas'); E.poner(['refugiados'], []);
+    for (const acoger of [[], NaN, {}, '', [0], 0]) E.llamar('resolverLlegada', acoger);
+    // resumenPartida(S, fecha): «fecha || ''»
+    for (const fecha of [[], {}, NaN, 0, 'hoy']) E.llamar('resumenPartida', fecha);
     E.cerrar();
   }
 
@@ -1561,6 +1582,7 @@ const esperados = {
   div: paraDiv.map(([a, b]) => [a, b, hex(a / b)]),
   mod: paraMod.map(([a, b]) => [hex(a), hex(b), hex(a % b)]),
   orden,
+  cierto,
   mulberry32: tiradas,
   azar,
   textos,

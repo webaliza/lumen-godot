@@ -11,6 +11,8 @@ class_name Js
 
 const _DOS_52 := 1 << 52
 const _DOS_53 := 9007199254740992.0
+const _ENTERO_SEGURO := 9007199254740992   # 2^53: hasta aquí, un número con decimales guarda exactos todos los enteros
+const _INDICE_MAX := 4294967294   # el mayor «índice» de JavaScript (2^32 - 2)
 const _MASCARA_32 := 0xffffffff
 ## Los enteros grandes (ver más abajo) llevan «cifras» de 28 bits.
 const _BITS := 28
@@ -59,7 +61,48 @@ static func i32(x: int) -> int:
 	return v - 0x100000000 if v >= 0x80000000 else v
 
 
+# ------------------------------ sí o no, y números que no lo son ------------------------------
+
+## !!x de JavaScript: lo que vale por «sí» en un «if (x)», en un «x || y» o en un «x ? a : b». No es lo que vale por
+## «sí» en GDScript: en JavaScript una lista o un objeto vacíos valen por «sí» (en GDScript, por «no») y un NaN, por
+## «no» (en GDScript, por «sí»). Lo que llega de fuera del núcleo y se usa como un sí o un no pasa por aquí.
+static func cierto(x: Variant) -> bool:
+	match typeof(x):
+		TYPE_NIL:
+			return false
+		TYPE_BOOL:
+			return x
+		TYPE_INT:
+			return x != 0
+		TYPE_FLOAT:
+			return x != 0.0 and not is_nan(x)
+		TYPE_STRING, TYPE_STRING_NAME:
+			return not x.is_empty()
+	return true   # listas, diccionarios (también vacíos), funciones…
+
+
+## typeof x === 'number'.
+static func es_numero(x: Variant) -> bool:
+	return x is int or x is float
+
+
+## a === b de JavaScript donde se comparan dos números (un id con otro, por ejemplo): lo que no es un número no es
+## igual a ningún número. En GDScript, comparar un número con un texto es un error, no un «no».
+static func mismo_numero(a: Variant, b: Variant) -> bool:
+	return es_numero(a) and es_numero(b) and a == b
+
+
 # ------------------------------ listas y objetos ------------------------------
+
+## lista.indexOf(x) de JavaScript con un objeto: la posición de ese mismo diccionario (no de uno igual: el == de
+## GDScript compara el contenido), o -1.
+static func indice(lista: Array, x: Variant) -> int:
+	for i in lista.size():
+		if is_same(lista[i], x):
+			return i
+	return -1
+
+
 
 ## arr.sort(cmp) de JavaScript: ordena la propia lista y es estable (los que empatan siguen en el orden en que estaban;
 ## sort_custom de Godot no lo garantiza). cmp(a, b) devuelve un número, como en JavaScript: negativo si a va antes,
@@ -128,6 +171,152 @@ static func poner_clave_numerica(d: Dictionary, k: int, v: Variant) -> void:
 ## con unas que, leídas, dan el mismo número.
 static func json(v: Variant) -> String:
 	return JSON.stringify(v, "", false, true)
+
+
+## v, listo para escribirse como JSON (con Js.json) y volver a leerse sin perder nada. Hace falta porque el JSON, leído
+## con Godot, pierde dos cosas: todos los números vuelven como float (un 3 y un 3.0 ya no se distinguen) y los que
+## tienen decimales pueden volver cambiados en el último bit (el lector de Godot no es exacto). Así que:
+##   · un int se queda como está (en el texto, «3»): al leerlo vuelve como int (ver de_json);
+##   · un float, tenga o no decimales, va como {"f64": "<sus 8 bytes en hexadecimal>"} (los que escribe
+##     PackedByteArray.encode_double: el formato que ya usan el comparador y las pruebas), y vuelve bit a bit;
+##   · un int que no cabe exacto en un float (de 2^53 en adelante) va como {"i64": "<el número, en texto>"};
+##   · las claves de los diccionarios van como texto (un StringName vuelve como String) y en su orden.
+## (Por eso un diccionario que tuviera la sola clave "f64" o "i64" con un texto se leería después como un número: el
+## estado de una partida no tiene ninguno así.)
+## Devuelve una copia: v no se toca. Solo vale para lo que cabe en un JSON (null, sí o no, números, textos, listas y
+## diccionarios, que es todo lo que lleva el estado de una partida); en lugar de cualquier otra cosa (una función, un
+## objeto, un Vector2…) va un null, y se apunta su tipo en «mal», la lista que pasa quien quiera saberlo.
+static func para_json(v: Variant, mal: Array = []) -> Variant:
+	match typeof(v):
+		TYPE_NIL, TYPE_BOOL, TYPE_STRING:
+			return v
+		TYPE_INT:
+			return v if v > -_ENTERO_SEGURO and v < _ENTERO_SEGURO else {"i64": str(v)}
+		TYPE_FLOAT:
+			var bytes := PackedByteArray()
+			bytes.resize(8)
+			bytes.encode_double(0, v)
+			return {"f64": bytes.hex_encode()}
+		TYPE_STRING_NAME:
+			return String(v)
+		TYPE_ARRAY:
+			var lista := []
+			lista.resize(v.size())
+			var i := 0
+			for x: Variant in v:
+				# Lo que va tal cual (casi todo: textos, sí o no, null y enteros corrientes) no pasa por otra llamada: se
+				# guarda el estado entero cada vez, y así cuesta menos
+				var t := typeof(x)
+				lista[i] = x if t == TYPE_STRING or t == TYPE_BOOL or t == TYPE_NIL or (t == TYPE_INT and x > -_ENTERO_SEGURO and x < _ENTERO_SEGURO) else para_json(x, mal)
+				i += 1
+			return lista
+		TYPE_DICTIONARY:
+			var d := {}
+			for k: Variant in v:
+				var x: Variant = v[k]
+				var t := typeof(x)
+				d[k if typeof(k) == TYPE_STRING else str(k)] = x if t == TYPE_STRING or t == TYPE_BOOL or t == TYPE_NIL or (t == TYPE_INT and x > -_ENTERO_SEGURO and x < _ENTERO_SEGURO) else para_json(x, mal)
+			return d
+	mal.append(type_string(typeof(v)))
+	return null
+
+
+## Lo leído de un JSON (JSON.parse de Godot), como lo espera el núcleo: los números enteros como int (el lector los da
+## todos como float, y el núcleo espera int en los ids, las semillas, los días, S.rng…), y los {"f64": hex} y los
+## {"i64": texto} de para_json, como el número que son. Devuelve una copia, con las claves en el mismo orden.
+## Ojo: un número entero suelto vuelve siempre como int. Quien escribe con para_json no pierde nada (sus float van
+## todos como {"f64": …}); quien escribe con JavaScript (el comparador) no distingue 3 de 3.0, y recibe int.
+## Un diccionario con la sola clave "f64" o "i64" y un texto es siempre un número: si el texto no lo es (un archivo
+## estropeado), en su lugar va un null y se apunta en «mal», la lista que pasa quien quiera saberlo.
+static func de_json(v: Variant, mal: Array = []) -> Variant:
+	match typeof(v):
+		TYPE_FLOAT:
+			return int(v) if v == floorf(v) and absf(v) < _DOS_53 else v
+		TYPE_ARRAY:
+			var lista := []
+			lista.resize(v.size())
+			var i := 0
+			for x: Variant in v:
+				# Solo las listas y los diccionarios pasan por otra llamada (como en para_json)
+				var t := typeof(x)
+				if t == TYPE_ARRAY or t == TYPE_DICTIONARY:
+					lista[i] = de_json(x, mal)
+				elif t == TYPE_FLOAT:
+					lista[i] = int(x) if x == floorf(x) and absf(x) < _DOS_53 else x
+				else:
+					lista[i] = x
+				i += 1
+			return lista
+		TYPE_DICTIONARY:
+			if v.size() == 1:
+				var f: Variant = v.get("f64")
+				if f is String:
+					if f.length() == 16 and f.is_valid_hex_number() and f[0] != "-" and f[0] != "+":
+						return (f as String).hex_decode().decode_double(0)
+					mal.append("f64: " + f)
+					return null
+				var e: Variant = v.get("i64")
+				if e is String:
+					if e.is_valid_int():
+						return int(e)
+					mal.append("i64: " + e)
+					return null
+			var d := {}
+			for k: Variant in v:
+				var x: Variant = v[k]
+				var t := typeof(x)
+				if t == TYPE_ARRAY or t == TYPE_DICTIONARY:
+					d[k] = de_json(x, mal)
+				elif t == TYPE_FLOAT:
+					d[k] = int(x) if x == floorf(x) and absf(x) < _DOS_53 else x
+				else:
+					d[k] = x
+			return d
+	return v
+
+
+## Busca en v (y en todo lo que lleve dentro) un diccionario cuyas claves no estén como las de un objeto de JavaScript:
+## todas de texto (String: un StringName no vale) y, si alguna es un «índice» (un entero de 0 a 2^32 - 2 escrito sin
+## adornos: "0", "7", "12"; no "07" ni "-1"), los índices primero y de menor a mayor. Un objeto de JavaScript las tiene
+## siempre así, se pongan en el orden que se pongan; un Dictionary de Godot, en el orden en que se pusieron (para eso
+## está poner_clave_numerica). Devuelve null si todo está bien y, si no, la ruta del primer diccionario que falla, vista
+## desde v ("" si es el propio v).
+## Sirve para vigilar el estado de una partida: lo mira el servidor del núcleo en cada respuesta, y las pruebas, después
+## de guardar y cargar. Como se llama con el estado entero, solo entra en lo que es diccionario o lista, y mira primero
+## lo que casi nunca pasa (que una clave empiece por una cifra).
+static func claves_mal(v: Variant) -> Variant:
+	var tipo := typeof(v)
+	if tipo == TYPE_DICTIONARY:
+		var ultimo := -1
+		var hay_texto := false
+		for k: Variant in v:
+			if typeof(k) != TYPE_STRING:
+				return ""
+			var c: String = k
+			# Solo puede ser un índice si empieza por una cifra («:» es el carácter que sigue al «9») y no tiene más
+			# de diez (con más, además, no cabría en un entero de Godot)
+			if c < ":" and c >= "0" and c.length() <= 10 and c.is_valid_int() and str(int(c)) == c and int(c) <= _INDICE_MAX:
+				if hay_texto or int(c) < ultimo:
+					return ""
+				ultimo = int(c)
+			else:
+				hay_texto = true
+			var x: Variant = v[k]
+			var t := typeof(x)
+			if t == TYPE_DICTIONARY or t == TYPE_ARRAY:
+				var mal: Variant = claves_mal(x)
+				if mal != null:
+					return ".%s%s" % [k, mal]
+	elif tipo == TYPE_ARRAY:
+		var i := 0
+		for x: Variant in v:
+			var t := typeof(x)
+			if t == TYPE_DICTIONARY or t == TYPE_ARRAY:
+				var mal: Variant = claves_mal(x)
+				if mal != null:
+					return "[%d]%s" % [i, mal]
+			i += 1
+	return null
 
 
 # ------------------------------ números en los textos ------------------------------

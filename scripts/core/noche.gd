@@ -136,11 +136,6 @@ static func colaDeTareas(S: Dictionary) -> Array:
 	return cola
 
 
-## Los nombres de una lista de refugiados (el «.map(r => r.nombre)» del original).
-static func _nombres(refs: Array) -> Array:
-	return refs.map(func(r: Dictionary) -> String: return r.nombre)
-
-
 ## Quién (de los que pueden trabajar) tiene asignada alguna de esas tareas, sin contar a "salvo".
 static func quienHace(S: Dictionary, tareas: Array, salvo: Variant = null) -> Array:
 	return S.refugiados.filter(func(x: Dictionary) -> bool: return not is_same(x, salvo) and Refugiados.puedeTrabajar(x) and tareas.has(x.tarea))
@@ -218,7 +213,7 @@ static func avisosDeTareas(S: Dictionary) -> Array:
 	var T: Dictionary = Config.CONFIG.tareas
 	var B: Dictionary = Config.CONFIG.balas
 	var avisos := []
-	var traen := _nombres(quienHace(S, ["rebuscar"]))
+	var traen := Refugiados.nombres(quienHace(S, ["rebuscar"]))
 	var coletilla := ""
 	if not traen.is_empty():
 		coletilla = " (+ lo que traiga" + ("n" if traen.size() > 1 else "") + " " + Diario.lista(traen) + ")"
@@ -263,8 +258,8 @@ static func avisosDeTareas(S: Dictionary) -> Array:
 	var saben: Array = S.refugiados.filter(func(x: Dictionary) -> bool: return Refugiados.puedeTrabajar(x) and Refugiados.exp(x).get("exclusiva") == "curar")
 	if not heridos.is_empty() and not saben.is_empty() and not saben.any(func(x: Dictionary) -> bool: return x.tarea == "curar"):
 		var fem: bool = heridos.all(func(x: Dictionary) -> bool: return x.g == "f")
-		avisos.append({ "c": "falta", "t": Diario.lista(_nombres(heridos)) + " " + (("están herid" + ("as" if fem else "os")) if heridos.size() > 1 else ("está herid" + Textos.ao(heridos[0])))
-			+ " y " + Diario.lista(_nombres(saben)) + " no " + ("están" if saben.size() > 1 else "está") + " curando." })
+		avisos.append({ "c": "falta", "t": Diario.lista(Refugiados.nombres(heridos)) + " " + (("están herid" + ("as" if fem else "os")) if heridos.size() > 1 else ("está herid" + Textos.ao(heridos[0])))
+			+ " y " + Diario.lista(Refugiados.nombres(saben)) + " no " + ("están" if saben.size() > 1 else "está") + " curando." })
 	return avisos
 
 
@@ -515,10 +510,10 @@ static func cenar(S: Dictionary) -> bool:
 		else:
 			sinA.append(r)
 	if not sinC.is_empty():
-		Diario.decir(S, "No hay cena para " + Diario.lista(_nombres(sinC)) + ". Los platos vacíos hacen más ruido que los llenos.", "malo")
+		Diario.decir(S, "No hay cena para " + Diario.lista(Refugiados.nombres(sinC)) + ". Los platos vacíos hacen más ruido que los llenos.", "malo")
 		Refugiados.moralGrupo(S, sinC, M.sinComida, "se acuestan sin cenar" if sinC.size() > 1 else "se acuesta sin cenar")
 	if not sinA.is_empty():
-		Diario.decir(S, "No hay agua para " + Diario.lista(_nombres(sinA)) + ". Nadie habla: hablar da sed.", "malo")
+		Diario.decir(S, "No hay agua para " + Diario.lista(Refugiados.nombres(sinA)) + ". Nadie habla: hablar da sed.", "malo")
 		Refugiados.moralGrupo(S, sinA, M.sinAgua, "no han bebido en todo el día" if sinA.size() > 1 else "no ha bebido en todo el día")
 	if g.sinComer >= G.diasSinComerMuerte:
 		Partida.terminar(S, "hambre")
@@ -645,7 +640,7 @@ static func night(S: Dictionary) -> Dictionary:
 					if Azar.chance(S, C.defensa.probHeridaPuertas) and Refugiados.herir(S, r, null):
 						caidos.append(r)
 				if not caidos.is_empty():
-					Diario.decir(S, Diario.lista(_nombres(caidos)) + ": " + ("heridos" if caidos.size() > 1 else "una herida fea") + ". Hay " + Js.texto(C.heridas.diasParaMorir) + " días para curar eso.", "malo")
+					Diario.decir(S, Diario.lista(Refugiados.nombres(caidos)) + ": " + ("heridos" if caidos.size() > 1 else "una herida fea") + ". Hay " + Js.texto(C.heridas.diasParaMorir) + " días para curar eso.", "malo")
 					var todas: bool = caidos.all(func(r: Dictionary) -> bool: return r.g == "f")
 					Refugiados.moralGrupo(S, caidos, C.heridas.moral, ("salieron herid" + ("as" if todas else "os") + " del asalto") if caidos.size() > 1 else ("salió herid" + Textos.ao(caidos[0]) + " del asalto"))
 			if S.torre <= 0:
